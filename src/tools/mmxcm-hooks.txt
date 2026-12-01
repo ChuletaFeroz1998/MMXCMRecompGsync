@@ -1,0 +1,34 @@
+# Mega Man X: Command Mission: the functions tools/mmxcm.cpp replaces, on top of
+# wiikit/runtime/hooks.txt:
+#     python -m wiikit.recomp build/extract/sys/main.dol --out build/recomp \
+#         --symbols build/names.tsv --hooks tools/mmxcm-hooks.txt
+SoundInit              # the sound driver's heap: a stack slot given the console's value
+GBAJoyBootAsync        # send the disc's multiboot program to the virtual Game Boy Advance
+PADRead                # the playtest can record the controller state the game reads
+@srand                 # playtest diagnostics locate the retail random state without changing it
+rand                   # trace calls to the retail generator during replay diagnosis
+@walltrg__FP7task_st    # addresses the regional field work area
+@arc_sync__Fi          # playtest observer for the original archive queue
+@load_sync__Fi         # playtest observer for a pending disc read
+@__VIRetraceHandler    # locates the SDK's regional retrace count
+__DVDInterruptHandler  # playtest observer for completed disc transfers
+Read                   # the SDK routine that programs an individual disc read
+salCallback            # MusyX dates each five-millisecond audio frame at the DMA callback
+dspResumeCallback      # MusyX can start a pending audio frame when its DSP completion arrives
+salGetStartDelay       # MusyX accounts for elapsed time before building the DSP command list
+salCtrlDsp             # playtest can pause the host before the retail delay measurement
+salBuildCommandList    # playtest observes the input budget and the voices surviving each mix
+title__FP7task_st               # select a difficulty before the European New Game transition
+config_option__FP7task_st       # title Options input and lifetime
+cockpit__FP7task_st             # Camp Options input and lifetime
+subwin_config_menu__FP7task_st  # shared retail Options menu
+draw_movie__FP6cmd_st           # keep retail movie frames on the original clock
+set_camera__FP6MATRIXf          # discard old geometry when the field camera enters another room
+b_camera_reset__Fv              # snap to the next battle shot on an explicit camera reset
+SIGetResponse                   # preserve the main loop's controller sampling phase under GPU load
+battle_status_init__Fv
+set_save_data__FP9CARD_WORKP12MEMCARD_WORK
+set_load_data__FP9CARD_WORK
+btl_damage__Fiiii
+b_get_speed__FP11BTL_FIGHTER
+b_get_pl_we_add__Fiiiii

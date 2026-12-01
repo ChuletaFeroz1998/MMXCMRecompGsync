@@ -1,0 +1,96 @@
+#pragma once
+#include <array>
+#include <istream>
+#include <string>
+
+struct GraphicsSettings {
+    int height = 0;       // 0 matches the drawable, 480 is original
+    int samples = 0;      // Exact samples per pixel; 0 disables multisampling
+    int rate = 0;         // original, positive fps, -1 display, -2 unlocked
+    bool widescreen = false;
+    bool vsync = false;
+    bool show_fps = false;
+    int anisotropy = 1;
+    int supersampling = 0; // 0 keeps the existing render-resolution preset
+    bool linear_downsample = false;
+    bool show_frame_times = false;
+    bool hdr = false;
+    int paper_white = 200; // cd/m²
+    int peak_nits = 0;     // 0 reads the display's peak
+    int new_game_difficulty = 0;
+    bool operator==(const GraphicsSettings&) const = default;
+};
+
+inline constexpr std::array anisotropy_levels{1, 2, 4, 8, 16};
+inline constexpr std::array render_percentages{0, 100, 150, 200};
+inline constexpr std::array msaa_levels{0, 2, 4, 8};
+inline constexpr std::array paper_white_levels{80, 100, 120, 160, 200, 250, 300, 400};
+inline constexpr std::array peak_levels{0, 400, 600, 800, 1000, 1200, 1500, 2000, 4000};
+inline int available_samples(int requested, unsigned mask) {
+    int best = 0;
+    for (int n : msaa_levels)
+        if (n <= requested && (mask & (1u << n))) best = n;
+    return best;
+}
+inline bool valid_percentage(int value) { return value == 0 || value == 100 || value == 150 || value == 200; }
+inline int supported_anisotropy(int limit) {
+    int best = 1;
+    for (int level : anisotropy_levels)
+        if (level <= limit) best = level;
+    return best;
+}
+
+inline bool valid_settings(const GraphicsSettings& s) {
+    return (s.height == 0 || s.height == 720 || s.height == 1080 || s.height == 2160 ||
+            (s.height >= 480 && s.height <= 7680 && s.height % 480 == 0)) &&
+           s.anisotropy == supported_anisotropy(s.anisotropy) &&
+           valid_percentage(s.supersampling) &&
+           s.new_game_difficulty >= 0 && s.new_game_difficulty <= 2 &&
+           s.paper_white >= 80 && s.paper_white <= 400 && (s.peak_nits == 0 || (s.peak_nits >= 400 && s.peak_nits <= 10000)) &&
+           (s.samples == 0 || s.samples == 2 || s.samples == 4 || s.samples == 8) &&
+           (s.rate == 0 || s.rate == 60 || s.rate == 120 || s.rate == 144 || s.rate == -1 || s.rate == -2);
+}
+
+inline GraphicsSettings read_graphics_settings(std::istream& input) {
+    std::string version;
+    GraphicsSettings s;
+    if (!std::getline(input, version) || version != "MMXCM-graphics-v1" ||
+        !(input >> s.height >> s.samples >> s.rate) || !valid_settings(s)) return {};
+    // Older players read just the first three fields. Their files have no display flags.
+    bool wide, sync, fps;
+    if (input >> wide >> sync >> fps) {
+        s.widescreen = wide;
+        s.vsync = sync;
+        s.show_fps = fps;
+        std::string key;
+        int value;
+        while (input >> key >> value) {
+            if (key == "anisotropy" && value == supported_anisotropy(value)) s.anisotropy = value;
+            if (key == "supersampling" && valid_percentage(value)) s.supersampling = value;
+            if (key == "linear_downsample" && (value == 0 || value == 1)) s.linear_downsample = value != 0;
+            if (key == "frame_times" && (value == 0 || value == 1)) s.show_frame_times = value != 0;
+            if (key == "hdr" && (value == 0 || value == 1)) s.hdr = value != 0;
+            if (key == "new_game_difficulty" && value >= 0 && value <= 2) s.new_game_difficulty = value;
+            if (key == "paper_white" && value >= 80 && value <= 400) s.paper_white = value;
+            if (key == "peak_nits" && (value == 0 || (value >= 400 && value <= 10000))) s.peak_nits = value;
+        }
+    }
+    return s;
+}
+
+inline std::string graphics_settings_text(const GraphicsSettings& s) {
+    std::string text = "MMXCM-graphics-v1\n" + std::to_string(s.height) + " " +
+                       std::to_string(s.samples) + " " + std::to_string(s.rate) + "\n";
+    if (s.widescreen || s.vsync || s.show_fps || s.anisotropy > 1 || s.supersampling || s.linear_downsample || s.show_frame_times ||
+        s.hdr || s.paper_white != 200 || s.peak_nits || s.new_game_difficulty)
+        text += std::to_string(s.widescreen) + " " + std::to_string(s.vsync) + " " + std::to_string(s.show_fps) + "\n";
+    if (s.anisotropy > 1) text += "anisotropy " + std::to_string(s.anisotropy) + "\n";
+    if (s.supersampling) text += "supersampling " + std::to_string(s.supersampling) + "\n";
+    if (s.linear_downsample) text += "linear_downsample 1\n";
+    if (s.show_frame_times) text += "frame_times 1\n";
+    if (s.hdr) text += "hdr 1\n";
+    if (s.paper_white != 200) text += "paper_white " + std::to_string(s.paper_white) + "\n";
+    if (s.peak_nits) text += "peak_nits " + std::to_string(s.peak_nits) + "\n";
+    if (s.new_game_difficulty) text += "new_game_difficulty " + std::to_string(s.new_game_difficulty) + "\n";
+    return text;
+}

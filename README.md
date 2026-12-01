@@ -1,0 +1,141 @@
+# Command Mission Recomp
+
+[![GitHub stars](https://img.shields.io/github/stars/desmou/MMXCMRecomp?style=flat)](https://github.com/desmou/MMXCMRecomp)
+[![Windows preview 0.1.0](https://img.shields.io/badge/Windows_preview-v0.1.0-blue)](https://github.com/desmou/MMXCMRecomp/releases/tag/v0.1.0)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+
+**Mega Man X: Command Mission** for GameCube runs natively on PC using a copy you build from your own disc. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMXCMRecomp/releases/download/v0.1.0/Command-Mission-Recomp-Windows-x64.exe) · [0.1.0 release notes](release/notes-0.1.0.md)
+
+> **European GameCube disc required.** Use revision zero, disc ID `GXRP08`, in RVZ, ISO or raw GCM format. The disc includes English, French and German. The launcher opens RVZ directly.
+
+## What you need
+
+An Intel or AMD x64 Windows PC with an OpenGL 4.1 driver, a writable install folder and about 5 GB free beyond your disc image. First setup needs internet. The launcher supplies its own Python and build tools.
+
+## Set it up
+
+### 1. Install the game
+
+1. Open **Command-Mission-Recomp-Windows-x64.exe** and click **Choose RVZ…** when you’re ready to select your disc image.
+2. Choose **Standard** for a Start menu shortcut and account-based saves, or **Portable** to keep the game and saves together. Select a writable folder and click **Install**.
+3. Let the launcher verify the disc and build the game. **Build & updates → Open Log** shows progress.
+
+### 2. Add texture packs (optional)
+
+Open **Game settings → Texture packs…** and select a pack ZIP or its `pack.ini`. Enable the pack and place it above any pack it should override. Changes take effect the next time you launch the game. Disable all packs to restore the artwork from your disc. [Creating a texture pack](#creating-a-texture-pack)
+
+### 3. Check the installation
+
+The Home button changes to **Play** when the game is ready. After playing and saving, a Portable installation contains these files.
+
+```text
+Command Mission Recomp.exe
+Data/
+  Installations/           Built game
+  Memory Cards/GXRP08.raw  Terminal saves
+  keys.txt                 Control bindings
+  graphics.cfg             Graphics preferences
+```
+
+### 4. Play
+
+Choose your language and press **Play**. The installed game can run offline. Save at a terminal and load the card from the title screen. After the game sends the Treasure Radar, **Ctrl+Shift+R** reopens the handheld display.
+
+### If something goes wrong
+
+- If the disc is rejected, check its ID and revision and select your image again.
+- If the build stops, open **Build & updates → Open Log**. In an installed copy, **Update Game** retries the build. If first setup never finished, use **Choose RVZ…** and select the same folder.
+- If a save is missing, check the installation mode and memory-card location below.
+
+### Updating
+
+Close the game and old launcher. Open the new EXE, click **Use existing installation…** and select the folder containing the installed launcher. It reuses your verified disc files and preserves saves, bindings and graphics preferences. **Check for Updates…** opens GitHub Releases in this unsigned preview.
+
+## Saves and removal
+
+| Mode | Player data folder |
+| --- | --- |
+| Standard | `%APPDATA%\Mega Man X Command Mission\` |
+| Portable | `Data\` inside the chosen installation folder |
+
+With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`, `graphics.cfg` and any custom texture packs. To move a Portable installation, move the whole folder and reopen **Command Mission Recomp.exe**. To uninstall it, back up `Data` outside that folder first. For Standard, remove the dedicated install folder and its Start menu shortcut. Your account retains the player data. If you used a shared folder, remove only the project’s files.
+
+## Graphics
+
+Open **Options → Graphics…** at the title screen or in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply.
+
+- **Render scale** offers 100%, 150% and 200% per dimension. The menu shows internal and output dimensions and lets you choose area averaging or bilinear downsampling.
+- **Antialiasing** offers up to 8× MSAA at supported resolutions. If the GPU cannot allocate the selected targets, the game uses a lower sample count. Anisotropic filtering reaches 16× on supported hardware.
+- **Frame-time graph** shows game-frame intervals in green and interpolated presentation intervals in amber. The FPS counter includes interpolated presentations.
+- **HDR output** uses the display’s HDR mode. Enable HDR in Windows, choose **Auto** in the game and use **Paper white** for ordinary surfaces and text. **Peak brightness** sets the ceiling for luminous effects.
+
+## Controls
+
+| Action | Default keyboard | Controller |
+| --- | --- | --- |
+| Move | W, A, S, D | Left stick |
+| Directional input | Arrow keys | D-pad |
+| GameCube A / confirm | Enter | East face button by default |
+| GameCube B / back | Backspace | South face button by default |
+| Start | Tab | Start or Options |
+
+Choose **Controls → Edit bindings…** in the launcher after setup, or **Esc → Controls** during play. Select **Keyboard and mouse** or **Controller**, choose a GameCube control, click **Bind** and press the input you want. For a stick direction, move the stick that way. **Add** keeps an alternate binding, **Clear** removes the row’s bindings, and **Save** applies your changes.
+
+In **Auto**, battle and menu prompts follow the last device used. You can also select Keyboard, PlayStation or Xbox prompts, adjust the radial stick dead zone, and invert the horizontal camera.
+
+## Difficulty
+
+Choose a mode after **New Game**. Press **A** to start or **B** to return. The launcher's **Default difficulty** sets the initial highlight. **Esc → Difficulty** changes the current campaign, and terminal saves remember the choice. Older saves load at Original.
+
+| Mode | Enemy damage | Enemy speed | Weapon Energy gain |
+| --- | --- | --- | --- |
+| Original | Disc values | Disc values | Disc values |
+| Hard | 18% higher | 10% higher | 90% |
+| Nightmare | 35% higher | 18% higher above half LE, 45% higher at or below half LE | 80% |
+
+The original enemy speed cap and European Action Trigger input timing apply in every mode.
+
+## Creating a texture pack
+
+1. Enable **Export original textures for pack creation**, play the scene and open `Texture Packs/Originals` beside your graphics preferences. Keep disc exports private.
+2. Give each replacement PNG the original filename and aspect ratio. Use the original dimensions or an integer multiple and preserve transparency.
+3. Put the PNGs beside a UTF-8 `pack.ini`. For custom mipmaps, add `.mip1.png`, `.mip2.png` and so on, halving each dimension at every level. The game generates the remaining levels.
+4. Check the result in the original scene, including transparent edges and distant surfaces. Share only artwork you have permission to distribute.
+
+```ini
+MMXCM-texture-pack-v1
+id=example-icons
+name=Example Icons
+```
+
+## Known limitations
+
+Physical Windows testing covered setup, upgrades, the first battle and X’s Charge Shot. A complete Windows campaign playthrough, hands-on controller testing, moving between physical HDR and SDR monitors, and optional postgame completion remain open.
+
+## Building from source
+
+From a tagged source archive or a clean checkout, run the following in the folder containing `release/` with Python 3.11 or newer on Windows.
+
+```powershell
+python release/package.py --fetch-windows-tools
+```
+
+The packager verifies the pinned tool downloads and writes the launcher and `SHA256SUMS` under `dist/`. Use the official Windows x64 CPython 3.14.8 distribution for reproducible release builds and the tests. Open the resulting EXE and supply your own European disc image to build the game.
+
+## Contributing
+
+Report the launcher version, install mode, Windows version, GPU and driver, disc language, chapter or menu, and steps to reproduce the issue. For a rights concern, identify the affected path or release. Keep retail files, generated game code, disc exports, saves, captures and keys private. Remove personal paths and game dialogue from error excerpts.
+
+Submit original or appropriately licensed source with its notices and use synthetic test fixtures. Update the corresponding SHA-256 entries in `release/public-files.sha256` in the same commit. The packager verifies the committed tree or the files in a source archive. A full checkout can also verify the release history.
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py"
+python release/check_history.py
+python release/package.py --check
+```
+
+## License
+
+Copyright © 2026 Command Mission Recomp contributors. The project’s original code and documentation are licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). Third-party components retain their own licenses. [Project license](LICENSE) · [Upstream authors and component licenses](THIRD_PARTY.md)
+
+The game and its trademarks belong to their respective owners. This is an independent project unaffiliated with Capcom or Nintendo.

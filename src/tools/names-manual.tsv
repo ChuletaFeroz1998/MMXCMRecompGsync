@@ -1,0 +1,11 @@
+addr	name
+801D1030	OSSaveContext
+801D10B0	OSLoadContext
+801D529C	OSCreateThread
+801CED94	PPCHalt
+80003154	__start
+801CEFF4	OSInit
+80022344	main
+801D3534	RealMode
+801D01B8	OSAllocFromHeap
+8023596C	SoundInit

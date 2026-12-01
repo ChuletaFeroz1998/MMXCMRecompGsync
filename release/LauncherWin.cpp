@@ -1,0 +1,905 @@
+// Public Windows launcher. Game files are built from the player's disc.
+#define WIN32_LEAN_AND_MEAN
+#include "LauncherView.h"
+#include "WindowsBundle.h"
+#include "WindowsUpdates.h"
+#include "channel.h"
+#include "graphics_settings.h"
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include "gl_msaa.h"
+#include <algorithm>
+#include <commdlg.h>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <string>
+#include <vector>
+#include <windows.h>
+
+namespace fs = std::filesystem;
+namespace view = launcher_view;
+using view::Page;
+namespace {
+fs::path source, data, root, region, previous, log_path, previous_installations, pending_disc;
+bool portable, standalone;
+HWND main_window, status, action, languages, log_button, rebuild, choose_disc, check_update;
+HWND resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times, controls_button;
+HWND hdr_output, paper_white, peak_brightness, texture_packs_button, new_game_mode;
+HWND automatic_updates, change_folder, alternate_disc;
+HWND display_hint, game_hint, controls_hint;
+HMENU options;
+HANDLE child = nullptr, setup_job = nullptr;
+bool preparing = false;
+bool reserved = false;
+const wchar_t* language_codes[] = {L"en", L"fr", L"de"};
+
+std::wstring env(const wchar_t* key) {
+    DWORD size = GetEnvironmentVariableW(key, nullptr, 0);
+    if (!size) return {};
+    std::wstring value(size, L'\0');
+    DWORD used = GetEnvironmentVariableW(key, value.data(), size);
+    value.resize(used);
+    return value;
+}
+
+void paths() {
+    auto app = bundle::executable().parent_path();
+    source = app / L"Source";
+    auto marker = app / L"installed.txt";
+    portable = !fs::is_regular_file(marker);
+    standalone = portable && !fs::is_regular_file(app / L"portable.txt") && !fs::is_regular_file(source / L"scripts/build_windows.py");
+    data = (portable ? app : app.parent_path()) / L"Data";
+    fs::path installations = env(L"MMXCM_INSTALL_ROOT");
+    if (!installations.empty()) {
+        data = fs::absolute(installations).parent_path();
+    } else if (!portable) {
+        std::string prior;
+        std::getline(std::ifstream(marker), prior);
+        if (!prior.empty()) previous_installations = std::u8string(prior.begin(), prior.end());
+        wchar_t appdata[MAX_PATH];
+        if (!previous_installations.is_absolute() &&
+            SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdata)))
+            previous_installations = fs::path(appdata) / L"Command Mission Recomp" / L"Installations";
+    }
+    if (installations.empty()) installations = data / L"Installations";
+    updates::set_location(portable, data);
+    if (!SetEnvironmentVariableW(L"MMXCM_TOOL_CACHE", (data / L"Tools").c_str()))
+        throw std::runtime_error("Cannot set the build tools folder.");
+    root = fs::absolute(installations) / MMXCM_RUNTIME_ID;
+    region = root / L"GXRP08";
+    if (fs::is_regular_file(root / L"setup.log")) log_path = root / L"setup.log";
+}
+
+bool ready(const fs::path& region) {
+    std::string marker;
+    std::ifstream file(region / L"ready");
+    std::getline(file, marker);
+    if (marker != "GXRP08" || !fs::is_regular_file(region / L"native/wiiboot.exe")) return false;
+    for (auto name : {L"native/SDL3.dll", L"extract/sys/main.dol", L"extract/files/data/rkrpg_1.fst",
+                      L"generated/symbols.tsv", L"fonts/dsp_coef.bin", L"fonts/font_western.bin", L"fonts/font_japanese.bin"})
+        if (!fs::is_regular_file(region / name)) return false;
+    return true;
+}
+
+void find_previous(const fs::path& base, fs::path& found, bool with_keys = false) {
+    std::error_code ec;
+    if (!fs::is_directory(base, ec)) return;
+    for (const auto& entry : fs::directory_iterator(base, fs::directory_options::skip_permission_denied)) {
+        auto name = entry.path().filename().wstring();
+        if (name.size() != 16 || name.find_first_not_of(L"0123456789abcdef") != std::wstring::npos || entry.path() == root) continue;
+        auto candidate = entry.path() / L"GXRP08";
+        if (with_keys && !fs::is_regular_file(candidate / L"keys.txt")) continue;
+        if (ready(candidate) && (found.empty() || fs::last_write_time(candidate / L"ready") > fs::last_write_time(found / L"ready")))
+            found = candidate;
+    }
+}
+
+fs::path playable() { return ready(region) ? region : fs::path{}; }
+
+using bundle::quote;
+
+bool have_support() {
+    std::string digest;
+    std::getline(std::ifstream(source.parent_path() / L"launcher-support.txt"), digest);
+    return std::wstring(digest.begin(), digest.end()) == MMXCM_SUPPORT_SHA &&
+        fs::is_regular_file(source / L"scripts/build_windows.py") && fs::is_regular_file(source / L"scripts/prepare_windows.ps1")
+        && fs::is_regular_file(source.parent_path() / L"WinSparkle.dll");
+}
+
+
+bool install_location(const fs::path& disc = {}, bool interactive = true, bool choose_again = false) {
+    if (!choose_again && have_support()) return true;
+    auto app = source.parent_path();
+    bool prompt = interactive && (standalone || choose_again);
+    auto exe = prompt ? bundle::install() : bundle::install(portable ? L"Portable" : L"Standard", portable ? app : app.parent_path());
+    if (exe.empty()) return false;
+    if (interactive && !fs::equivalent(exe.parent_path(), app)) {
+        bundle::open_launcher(exe, disc);
+        DestroyWindow(main_window);
+        return false;
+    }
+    paths();
+    return true;
+}
+
+void open_text(HWND owner, const fs::path& path) {
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", path.c_str(), nullptr, nullptr, SW_SHOW)) > 32) return;
+    wchar_t system[MAX_PATH];
+    UINT length = GetSystemDirectoryW(system, MAX_PATH);
+    if (length && length < MAX_PATH) {
+        fs::path editor = fs::path(system) / L"notepad.exe";
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", editor.c_str(),
+                quote(path.wstring()).c_str(), nullptr, SW_SHOW)) > 32) return;
+    }
+    throw std::runtime_error("Windows could not open the text file. Install Notepad or choose a default text editor.");
+}
+
+fs::path choose(HWND owner, const wchar_t* title, const wchar_t* filter) {
+    wchar_t path[32768]{};
+    OPENFILENAMEW dlg{sizeof(dlg)};
+    dlg.hwndOwner = owner;
+    dlg.lpstrTitle = title;
+    dlg.lpstrFilter = filter;
+    dlg.lpstrFile = path;
+    dlg.nMaxFile = 32768;
+    dlg.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (portable) dlg.Flags |= OFN_DONTADDTORECENT;
+    return GetOpenFileNameW(&dlg) ? fs::path(path) : fs::path{};
+}
+
+std::vector<std::wstring> setup(const fs::path& input, const fs::path& sys, bool reuse = false) {
+    if (!have_support()) install_location({}, false);
+    std::wstring python = env(L"MMXCM_PYTHON");
+    std::vector<std::wstring> command;
+    if (!python.empty()) {
+        command = {python, L"-X", L"utf8", L"-B", L"-u", (source / L"scripts/build_windows.py").wstring()};
+    } else {
+        wchar_t system[MAX_PATH];
+        UINT length = GetSystemDirectoryW(system, MAX_PATH);
+        if (!length || length >= MAX_PATH) throw std::runtime_error("Cannot locate Windows PowerShell.");
+        auto worker = source / L"scripts/prepare_windows.ps1";
+        command = {(fs::path(system) / L"WindowsPowerShell/v1.0/powershell.exe").wstring(),
+                   L"-NoLogo", L"-NoProfile", L"-NonInteractive", L"-ExecutionPolicy", L"Bypass", L"-File", worker.wstring()};
+    }
+    if (reuse) command.push_back(L"--reuse-install");
+    command.insert(command.end(), {fs::absolute(input).wstring(), L"--build-root", root.wstring()});
+    if (!sys.empty()) command.insert(command.end(), {L"--dolphin-sys", fs::absolute(sys).wstring()});
+    return command;
+}
+
+fs::path graphics_file();
+fs::path controls_file(const fs::path& selected) {
+    auto path = graphics_file().parent_path() / L"keys.txt";
+    fs::create_directories(path.parent_path());
+    if (fs::exists(path)) return path;
+    // Older versions kept this file beside each generated game. Import it once.
+    auto old = selected;
+    if (!fs::is_regular_file(old / L"keys.txt")) {
+        old.clear();
+        find_previous(root.parent_path(), old, true);
+        if (!previous_installations.empty()) find_previous(previous_installations, old, true);
+    }
+    if (!old.empty()) {
+        auto stage = path; stage += L"." + std::to_wstring(GetCurrentProcessId()) + L".import";
+        fs::copy_file(old / L"keys.txt", stage, fs::copy_options::overwrite_existing);
+        if (!MoveFileExW(stage.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            auto error = GetLastError();
+            DeleteFileW(stage.c_str());
+            if (!fs::is_regular_file(path)) throw std::system_error(error,std::system_category(),"Importing game controls");
+        }
+    }
+    return path;
+}
+
+std::vector<std::wstring> game(const wchar_t* language, bool verify) {
+    auto selected = playable();
+    if (selected.empty()) throw std::runtime_error("Choose your European disc to complete setup first.");
+    std::vector<std::wstring> args{(selected / L"native/wiiboot.exe").wstring(), L"extract", L"--symbols", L"generated/symbols.tsv",
+                                   L"--fonts", L"fonts", L"--language", language};
+    if (verify) args.insert(args.end(), {L"--no-video", L"--no-audio", L"--no-card", L"--graphics-config",
+                                         L"smoke-graphics.cfg", L"--quit-after", L"15"});
+    else if (portable) {
+        auto prefs = data.lexically_relative(selected);
+        if (prefs.empty()) prefs = data;
+        args.insert(args.end(), {L"--card", (prefs / L"Memory Cards/GXRP08.raw").wstring(),
+                                 L"--graphics-config", (prefs / L"graphics.cfg").wstring()});
+    }
+    if (!verify) {
+        args.insert(args.end(), {L"--keys", controls_file(selected).wstring()});
+        if (env(L"MMXCM_NO_AUDIO") == L"1") args.emplace_back(L"--no-audio");
+    }
+    return args;
+}
+
+void start(const std::vector<std::wstring>& args, bool install, bool verify = false, const wchar_t* run_log = L"play.log") {
+    updates::cancel();
+    fs::create_directories(root);
+    log_path = root / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot write the log in the game data folder.");
+    HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{sizeof(si)};
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = input;
+    si.hStdOutput = si.hStdError = log;
+    std::wstring line;
+    for (const auto& arg : args) { if (!line.empty()) line += L' '; line += quote(arg); }
+    PROCESS_INFORMATION pi{};
+    auto working = install ? source : playable();
+    if (working.empty()) working = source;
+    BOOL ok = CreateProcessW(args[0].c_str(), line.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, working.c_str(), &si, &pi);
+    CloseHandle(log);
+    if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
+    if (!ok) throw std::runtime_error("Windows could not start the program. Check the selected game folder and its log.");
+    if (install) {
+        setup_job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!setup_job || !SetInformationJobObject(setup_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))
+            || !AssignProcessToJobObject(setup_job, pi.hProcess)) {
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+            if (setup_job) CloseHandle(setup_job);
+            setup_job = nullptr;
+            throw std::runtime_error("Windows could not start a cancellable setup process.");
+        }
+    }
+    child = pi.hProcess;
+    preparing = install;
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+}
+
+DWORD finish() {
+    DWORD code = 1;
+    GetExitCodeProcess(child, &code);
+    CloseHandle(child);
+    child = nullptr;
+    if (setup_job) { CloseHandle(setup_job); setup_job = nullptr; }
+    return code;
+}
+
+fs::path account_graphics_file() {
+    wchar_t roaming[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, roaming)))
+        throw std::runtime_error("Windows could not locate this account's game settings.");
+    return fs::path(roaming) / L"Mega Man X Command Mission" / L"graphics.cfg";
+}
+
+fs::path graphics_file() {
+    return portable ? data / L"graphics.cfg" : account_graphics_file();
+}
+
+void write_setting(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    auto temp = path;
+    temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
+    stream << text;
+    stream.close();
+    DWORD failure = stream ? ERROR_SUCCESS : ERROR_WRITE_FAULT;
+    if (stream) {
+        for (int i = 0; i < 6; ++i) {
+            if (MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+            failure = GetLastError();
+            if (failure != ERROR_SHARING_VIOLATION && failure != ERROR_ACCESS_DENIED) break;
+            Sleep(20);
+        }
+    }
+    if (failure != ERROR_SUCCESS) {
+        std::error_code ec;
+        fs::remove(temp, ec);
+        throw std::system_error(failure, std::system_category(), "Windows could not save the setting to the game folder");
+    }
+}
+
+void item(HWND box, int value, const wchar_t* label) {
+    LRESULT index = SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    SendMessageW(box, CB_SETITEMDATA, index, value);
+}
+struct DisplayLimits { int anisotropy = 1; unsigned samples = 1; };
+DisplayLimits display_limits(const GraphicsSettings& settings) {
+    // The game opens a 720-line window. Fixed presets scale the console EFB
+    // uniformly, while percentage presets follow the picture's aspect ratio.
+    const int height = settings.supersampling ? 720 * settings.supersampling / 100 : settings.height ? settings.height : 720;
+    const int width = settings.supersampling && settings.widescreen ? MulDiv(height, 16, 9) : MulDiv(height, 4, 3);
+    const int efb_height = MulDiv(height, 528, 480);
+    static int last_width = 0, last_height = 0;
+    static DisplayLimits limits;
+    if (width == last_width && efb_height == last_height) return limits;
+    limits = {};
+    HWND parent = main_window;
+    HWND probe = CreateWindowW(L"STATIC", nullptr, WS_CHILD, 0, 0, 1, 1, parent, nullptr, nullptr, nullptr);
+    if (!probe) return limits;
+    HDC dc = GetDC(probe);
+    PIXELFORMATDESCRIPTOR pfd{};
+    pfd.nSize = sizeof(pfd);
+    pfd.nVersion = 1;
+    pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    pfd.iPixelType = PFD_TYPE_RGBA;
+    pfd.cColorBits = 24;
+    int format = dc ? ChoosePixelFormat(dc, &pfd) : 0;
+    HGLRC context = format && SetPixelFormat(dc, format, &pfd) ? wglCreateContext(dc) : nullptr;
+    GLint limit = 1;
+    if (context && wglMakeCurrent(dc, context)) {
+        glGetIntegerv(0x84ff, &limit); // GL_MAX_TEXTURE_MAX_ANISOTROPY
+        if (glGetError() != GL_NO_ERROR) limit = 1;
+        limits.anisotropy = supported_anisotropy(limit);
+        GLint max_samples = 0;
+        glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
+        MultisampleTargets targets(wglGetProcAddress);
+        limits.samples = targets.probe(width, efb_height, max_samples);
+        last_width = width; last_height = efb_height;
+        wglMakeCurrent(nullptr, nullptr);
+    }
+    if (context) wglDeleteContext(context);
+    if (dc) ReleaseDC(probe, dc);
+    DestroyWindow(probe);
+    return limits;
+}
+int index_of(HWND box, int value) {
+    int count = static_cast<int>(SendMessageW(box, CB_GETCOUNT, 0, 0));
+    for (int i = 0; i < count; ++i)
+        if (static_cast<int>(SendMessageW(box, CB_GETITEMDATA, i, 0)) == value) return i;
+    return -1;
+}
+int selected(HWND box) {
+    return static_cast<int>(SendMessageW(box, CB_GETITEMDATA, SendMessageW(box, CB_GETCURSEL, 0, 0), 0));
+}
+void refresh_samples(GraphicsSettings& s) {
+    const unsigned mask = display_limits(s).samples;
+    SendMessageW(antialiasing, CB_RESETCONTENT, 0, 0);
+    for (int n : msaa_levels)
+        if (mask & (1u << n)) item(antialiasing, n, n ? (std::to_wstring(n) + L"× MSAA").c_str() : L"Off");
+    s.samples = available_samples(s.samples, mask);
+    SendMessageW(antialiasing, CB_SETCURSEL, index_of(antialiasing, s.samples), 0);
+}
+void read_graphics() {
+    std::ifstream file(graphics_file());
+    auto s = read_graphics_settings(file);
+    if (index_of(resolution, s.height) == -1) item(resolution, s.height, (std::to_wstring(s.height) + L"p").c_str());
+    SendMessageW(resolution, CB_SETCURSEL, index_of(resolution, s.height), 0);
+    SendMessageW(render_scale, CB_SETCURSEL, index_of(render_scale, s.supersampling), 0);
+    refresh_samples(s);
+    SendMessageW(frame_rate, CB_SETCURSEL, index_of(frame_rate, s.rate), 0);
+    const int last = int(SendMessageW(anisotropy, CB_GETCOUNT, 0, 0)) - 1;
+    const int level = index_of(anisotropy, s.anisotropy);
+    SendMessageW(anisotropy, CB_SETCURSEL, level < 0 ? last : level, 0);
+    SendMessageW(widescreen, BM_SETCHECK, s.widescreen ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(vsync, BM_SETCHECK, s.vsync ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(show_fps, BM_SETCHECK, s.show_fps ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(frame_times, BM_SETCHECK, s.show_frame_times ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(hdr_output, CB_SETCURSEL, s.hdr ? 1 : 0, 0);
+    auto brightness = [](HWND box, int n) {
+        if (index_of(box,n)<0) item(box,n,(std::to_wstring(n)+L" cd/m²").c_str());
+        SendMessageW(box, CB_SETCURSEL, index_of(box,n), 0);
+    };
+    brightness(paper_white,s.paper_white); brightness(peak_brightness,s.peak_nits);
+    SendMessageW(new_game_mode,CB_SETCURSEL,index_of(new_game_mode,s.new_game_difficulty),0);
+}
+void save_graphics() {
+    auto checked = [](HWND box) { return SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED; };
+    std::ifstream in(graphics_file());
+    auto s = read_graphics_settings(in);
+    in.close();
+    s.height = selected(resolution); s.samples = selected(antialiasing); s.rate = selected(frame_rate);
+    s.widescreen = checked(widescreen); s.vsync = checked(vsync); s.show_fps = checked(show_fps);
+    s.anisotropy = selected(anisotropy); s.supersampling = selected(render_scale);
+    s.show_frame_times = checked(frame_times);
+    s.hdr = selected(hdr_output) == 1;
+    s.paper_white = selected(paper_white); s.peak_nits = selected(peak_brightness);
+    s.new_game_difficulty=selected(new_game_mode);
+    refresh_samples(s);
+    write_setting(graphics_file(), graphics_settings_text(s));
+}
+
+void refresh(const wchar_t* message = nullptr) {
+    bool current = ready(region);
+    bool installed = current || !previous.empty();
+    SetWindowTextW(status, message ? message : current ? L"Your European disc is installed on this PC."
+        : installed ? L"Use Update Game to build this version from your installed disc files."
+        : standalone ? L"Choose RVZ… for a new installation, or use an existing Standard or Portable installation."
+        : L"Click Choose RVZ… to select your European GameCube disc image (GXRP08).");
+    bool idle = !child && !reserved;
+    EnableWindow(action, current && idle);
+    EnableWindow(choose_disc, idle && !current);
+    EnableWindow(check_update, idle);
+    EnableWindow(texture_packs_button, idle && !standalone);
+    SetWindowTextW(rebuild, standalone ? L"Use existing installation…" : L"Update Game");
+    EnableWindow(change_folder, idle);
+    EnableWindow(alternate_disc, idle && !current);
+    EnableWindow(automatic_updates, idle && updates::configured());
+    SendMessageW(automatic_updates, BM_SETCHECK, updates::automatic() ? BST_CHECKED : BST_UNCHECKED, 0);
+    EnableWindow(rebuild, !child && !reserved);
+    EnableMenuItem(options, 104, MF_BYCOMMAND | (idle ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(options, 105, MF_BYCOMMAND | (updates::configured() ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(options, 107, MF_BYCOMMAND | (idle ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
+    for (auto control : {languages, resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times,
+                         hdr_output,paper_white,peak_brightness,new_game_mode})
+        EnableWindow(control, idle && !standalone);
+    EnableWindow(log_button, !log_path.empty());
+    EnableWindow(controls_button, current && idle);
+    SetWindowTextW(display_hint, standalone ? L"Display settings unlock after disc setup." : L"");
+    SetWindowTextW(game_hint, standalone ? L"Game settings unlock after disc setup." : L"");
+    SetWindowTextW(controls_hint, current
+                                      ? L"During play, press Esc and choose Controls to edit the same bindings."
+                                      : L"Complete disc setup to edit your bindings.");
+    view::set_install_state(installed, current, standalone, portable);
+}
+
+void click(bool disc = false, bool reuse = false, fs::path input = {}) {
+    if (child || reserved) return;
+    if (!disc && !reuse) {
+        if (playable().empty()) return;
+        int lang = int(SendMessageW(languages, CB_GETCURSEL, 0, 0));
+        if (lang < 0 || lang > 2) lang = 0;
+        start(game(language_codes[lang], false), false);
+        refresh(L"Playing. Close the game to return here.");
+        ShowWindow(main_window, SW_MINIMIZE);
+    } else {
+        if (ready(region)) { refresh(); return; }
+        if (input.empty()) input = reuse ? previous : choose(main_window, L"Choose your European GameCube disc", L"GameCube disc images (*.rvz; *.iso; *.gcm)\0*.rvz;*.iso;*.gcm\0All files\0*.*\0");
+        if (input.empty()) return;
+        if (!install_location(input)) return;
+        read_graphics();
+        start(setup(input, {}, reuse), true);
+        refresh(L"Verifying game files and compiling. Open Log shows progress.");
+    }
+    SetTimer(main_window, 1, 300, nullptr);
+}
+
+void build_progress(bool failed = false) {
+    std::ifstream stream(log_path, std::ios::binary | std::ios::ate);
+    if (!stream || stream.tellg() <= 0) return;
+    auto size = static_cast<std::streamoff>(stream.tellg());
+    stream.seekg(size > 4096 ? size - 4096 : 0);
+    std::string line, last;
+    while (std::getline(stream, line)) if (!line.empty() && line != "\r") last = line;
+    if (!last.empty() && last.back() == '\r') last.pop_back();
+    if (last.empty()) return;
+    wchar_t label[512]{};
+    int used = MultiByteToWideChar(CP_UTF8, 0, last.data(), static_cast<int>(last.size() > 160 ? 160 : last.size()), label, 511);
+    if (used) SetWindowTextW(status, (std::wstring(failed ? L"Setup stopped. Open Log for details.\r\n" : L"Building from your disc\r\n") + label).c_str());
+}
+
+void show_page(int command) {
+    switch (command) {
+    case view::Home:
+        view::change_page(Page::Home);
+        break;
+    case view::Graphics:
+    case view::Display:
+        view::change_page(Page::Display);
+        break;
+    case view::Rendering:
+        view::change_page(Page::Rendering);
+        break;
+    case view::Hdr:
+        view::change_page(Page::Hdr);
+        break;
+    case view::Game:
+        view::change_page(Page::Game);
+        break;
+    case view::Controls:
+        view::change_page(Page::Controls);
+        break;
+    case view::Build:
+        view::change_page(Page::Build);
+        break;
+    }
+}
+LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    try {
+        switch (msg) {
+        case WM_CREATE: {
+            main_window = h;
+            view::initialize(h);
+            options = CreatePopupMenu();
+            AppendMenuW(options, MF_STRING, 104, L"Check for Updates…");
+            AppendMenuW(options, MF_STRING, 105, L"Check Automatically");
+            AppendMenuW(options, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(options, MF_STRING, 106, L"Set Up from Disc…");
+            AppendMenuW(options, MF_STRING, 107, L"Choose Installation Folder…");
+
+            action = view::button(Page::All, L"Play", IDOK, 28, 204, 265, 49);
+            choose_disc = view::button(Page::All, L"Choose RVZ…", 106, 28, 204, 265, 49);
+            rebuild = view::button(Page::All, L"Use existing installation…", 103, 28, 261, 265, 29);
+            view::button(Page::All, L"Home", view::Home, 28, 306, 265, 34);
+            view::button(Page::All, L"Graphics", view::Graphics, 28, 343, 265, 34);
+            view::button(Page::All, L"Game settings", view::Game, 28, 380, 265, 34);
+            view::button(Page::All, L"Controls", view::Controls, 28, 417, 265, 34);
+            view::button(Page::All, L"Build & updates", view::Build, 28, 454, 265, 34);
+            status = view::label(Page::All, L"", 48, 522, 922, 43);
+            SetWindowLongPtrW(status, GWLP_ID, 150);
+
+            view::button(Page::Display, L"Display", view::Display, 375, 118, 143, 33);
+            view::button(Page::Display, L"Rendering", view::Rendering, 526, 118, 143, 33);
+            view::button(Page::Display, L"HDR", view::Hdr, 677, 118, 108, 33);
+            resolution = view::field(Page::Display, L"Resolution", 111, 177);
+            for (int height : {0, 480, 720, 1080, 1440, 2160})
+                item(resolution, height, height ? (std::to_wstring(height) + L"p").c_str() : L"Match window");
+            frame_rate = view::field(Page::Display, L"Frame rate", 113, 222);
+            item(frame_rate, 0, L"Original");
+            item(frame_rate, -1, L"Match display");
+            for (int rate : {60, 120, 144})
+                item(frame_rate, rate, (std::to_wstring(rate) + L" fps").c_str());
+            item(frame_rate, -2, L"Unlocked");
+            widescreen = view::checkbox(Page::Display, L"Widescreen (16:9)", 114, 376, 289, 245);
+            vsync = view::checkbox(Page::Display, L"VSync", 115, 657, 289, 260);
+            show_fps = view::checkbox(Page::Display, L"Show FPS", 116, 376, 334, 245);
+            frame_times = view::checkbox(Page::Display, L"Frame-time graph", 119, 657, 334, 260);
+
+            render_scale = view::field(Page::Rendering, L"Render scale", 118, 177);
+            for (int percent : render_percentages)
+                item(render_scale, percent,
+                     percent ? (std::to_wstring(percent) + L"%").c_str() : L"Resolution preset");
+            antialiasing = view::field(Page::Rendering, L"Antialiasing", 112, 221);
+            anisotropy = view::field(Page::Rendering, L"Texture filtering", 117, 265);
+            const int limit = display_limits({}).anisotropy;
+            for (int level : anisotropy_levels)
+                if (level <= limit)
+                    item(anisotropy, level,
+                         level == 1 ? L"Original" : (std::to_wstring(level) + L"× anisotropic").c_str());
+
+            hdr_output = view::field(Page::Hdr, L"HDR output", 120, 177);
+            item(hdr_output,0,L"Off"); item(hdr_output,1,L"Auto");
+            paper_white = view::field(Page::Hdr, L"Paper white", 121, 226);
+            for (int n : paper_white_levels) item(paper_white,n,(std::to_wstring(n)+L" cd/m²").c_str());
+            peak_brightness = view::field(Page::Hdr, L"Peak brightness", 122, 275);
+            for (int n : peak_levels)
+                item(peak_brightness, n, n ? (std::to_wstring(n) + L" cd/m²").c_str() : L"From display");
+            view::label(Page::Hdr, L"Auto uses HDR when Windows HDR is enabled on the active display.", 376, 369,
+                        550, 52);
+
+            languages = view::field(Page::Game, L"Disc language", 110, 149);
+            new_game_mode = view::field(Page::Game, L"New Game difficulty", 124, 207);
+            item(new_game_mode, 0, L"Original");
+            item(new_game_mode, 1, L"Hard");
+            item(new_game_mode, 2, L"Nightmare");
+            texture_packs_button = view::button(Page::Game, L"Texture packs…", 123, 375, 293, 222, 38);
+            view::label(Page::Game, L"Install, enable or reorder texture packs for this installation.", 376, 346,
+                        544, 42);
+
+            view::label(Page::Controls,
+                        L"Bind an input or add an alternate. Choose keyboard, PlayStation or Xbox prompts, adjust "
+                        L"the stick dead zone, and invert the camera.",
+                        376, 259, 544, 62);
+            controls_button = view::button(Page::Controls, L"Edit bindings…", 108, 375, 331, 240, 44);
+            controls_hint = view::label(Page::Controls, L"", 376, 397, 543, 56);
+
+            change_folder = view::button(Page::Build, L"Choose installation folder…", 107, 375, 140, 270, 38);
+            alternate_disc = view::button(Page::Build, L"Set up from disc…", 151, 653, 140, 285, 38);
+            check_update = view::button(Page::Build, L"Check for Updates…", 104, 375, 202, 270, 38);
+            automatic_updates = view::checkbox(Page::Build, L"Check automatically", 105, 655, 207, 282);
+            log_button = view::button(Page::Build, L"Open Log", 102, 375, 270, 270, 38);
+            view::button(Page::Build, L"Setup Guide", 101, 653, 270, 285, 38);
+            display_hint = view::label(Page::Display, L"", 376, 421, 548, 35);
+            game_hint = view::label(Page::Game, L"", 376, 421, 548, 35);
+            read_graphics();
+            for (auto name : {L"English", L"Français", L"Deutsch"})
+                SendMessageW(languages, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+            int lang = 0;
+            if (!(std::ifstream(root.parent_path() / L"language.txt") >> lang))
+                std::ifstream((previous.empty() ? root : previous.parent_path()) / L"language.txt") >> lang;
+            SendMessageW(languages, CB_SETCURSEL, lang >= 0 && lang < 3 ? lang : 0, 0);
+            view::layout();
+            refresh();
+            return 0;
+        }
+        case WM_SIZE:
+            view::layout();
+            return 0;
+        case WM_PAINT:
+            view::paint();
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PRINTCLIENT:
+            view::paint(reinterpret_cast<HDC>(wp));
+            return 0;
+        case WM_DRAWITEM:
+            if (lp && view::draw_item(*reinterpret_cast<DRAWITEMSTRUCT *>(lp)))
+                return TRUE;
+            break;
+        case WM_MEASUREITEM: {
+            auto m = reinterpret_cast<MEASUREITEMSTRUCT *>(lp);
+            if (m && m->CtlType == ODT_COMBOBOX) {
+                m->itemHeight = 25;
+                return TRUE;
+            }
+            break;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLORLISTBOX:
+            return view::colors(reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
+        case WM_DPICHANGED: {
+            const RECT &r = *reinterpret_cast<const RECT *>(lp);
+            SetWindowPos(h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            auto limits = reinterpret_cast<MINMAXINFO *>(lp);
+            MONITORINFO m{sizeof(m)};
+            GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m);
+            const int dpi = view::window_dpi(h);
+            limits->ptMinTrackSize.x = std::min<LONG>(MulDiv(740, dpi, 96), m.rcWork.right - m.rcWork.left);
+            limits->ptMinTrackSize.y = std::min<LONG>(MulDiv(455, dpi, 96), m.rcWork.bottom - m.rcWork.top);
+            return 0;
+        }
+        case WM_SETTINGCHANGE:
+            if (main_window)
+                view::theme_changed();
+            break;
+        case WM_SYSCOMMAND:
+            if ((wp & 0xfff0) == SC_KEYMENU && (lp == 'o' || lp == 'O')) {
+                POINT p{0, 0};
+                ClientToScreen(h, &p);
+                TrackPopupMenu(options, TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y, 0, h, nullptr);
+                return 0;
+            }
+            break;
+        case WM_COMMAND:
+            if (LOWORD(wp) >= view::Home && LOWORD(wp) <= view::Hdr) {
+                show_page(LOWORD(wp));
+                return 0;
+            }
+            if (LOWORD(wp) == IDCANCEL && view::current_page() != Page::Home) {
+                view::change_page(Page::Home);
+                SetFocus(IsWindowEnabled(action) ? action : choose_disc);
+                return 0;
+            }
+            if (LOWORD(wp) == IDOK) click();
+            if (LOWORD(wp) == 101) {
+                if (standalone)
+                    MessageBoxW(h,
+                                L"Select Choose RVZ… and open an RVZ, ISO or GCM image made from your European "
+                                L"GameCube disc (GXRP08).\n\n"
+                                L"Choose a writable folder. Portable keeps the game and saves together. Standard "
+                                L"adds a Start menu shortcut and stores your saves in your Windows profile.\n\n"
+                                L"Allow about 5 GB beyond the disc image and internet access for the first build. "
+                                L"If the game is already installed, select Use existing installation… on Home.",
+                                L"Setup Guide", MB_OK | MB_ICONINFORMATION);
+                else
+                    open_text(h, source / L"README.md");
+            }
+            if (LOWORD(wp) == 102) open_text(h, log_path);
+            if (LOWORD(wp) == 123 && !standalone && !child && !reserved) {
+                wchar_t system[MAX_PATH];
+                if (!GetSystemDirectoryW(system,MAX_PATH)) throw std::runtime_error("Cannot locate Windows PowerShell.");
+                start({(fs::path(system)/L"WindowsPowerShell/v1.0/powershell.exe").wstring(),L"-NoLogo",L"-NoProfile",L"-ExecutionPolicy",
+                       L"Bypass",L"-STA",L"-File",(source/L"scripts/texture_packs.ps1").wstring(),L"-PackRoot",
+                       (graphics_file().parent_path()/L"Texture Packs").wstring()},false,false,L"texture-packs.log");
+                refresh(L"Managing texture packs."); SetTimer(h,1,300,nullptr);
+            }
+            if (LOWORD(wp) == 108 && !child && !reserved && ready(region)) {
+                start({(region / L"native/wiiboot.exe").wstring(), L"--configure-controls", controls_file(region).wstring()},
+                      false, false, L"controls.log");
+                refresh(L"Editing control bindings.");
+                SetTimer(h, 1, 300, nullptr);
+            }
+            if (LOWORD(wp) == 103 && !child && !reserved) {
+                if (standalone) {
+                    auto installed = bundle::install(L"Existing");
+                    if (!installed.empty()) {
+                        bundle::open_launcher(installed);
+                        DestroyWindow(h);
+                    }
+                } else click(false, true);
+            }
+            if (LOWORD(wp) == 104 && !child && !reserved) {
+                if (!updates::configured()) {
+                    if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open",
+                            L"https://github.com/desmou/MMXCMRecomp/releases", nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                        refresh(L"Open github.com/desmou/MMXCMRecomp/releases in a browser to check for updates.");
+                }
+                else if (install_location()) updates::check(h, true);
+            }
+            if (LOWORD(wp) == 105 && updates::configured()) {
+                updates::set_automatic(!updates::automatic());
+                if (!updates::automatic()) updates::cancel();
+                refresh();
+            }
+            if (LOWORD(wp) == 106 || LOWORD(wp) == 151)
+                click(true);
+            if (LOWORD(wp) == 107 && !child && !reserved && install_location({}, true, true)) {
+                read_graphics();
+                refresh();
+            }
+            if (HIWORD(wp) == CBN_SELCHANGE && !child && !standalone) {
+                if (LOWORD(wp) == 110)
+                    write_setting(root.parent_path() / L"language.txt", std::to_string(SendMessageW(languages, CB_GETCURSEL, 0, 0)));
+                if (LOWORD(wp) == 111) SendMessageW(render_scale, CB_SETCURSEL, 0, 0);
+                if ((LOWORD(wp) >= 111 && LOWORD(wp) <= 113) || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
+                    (LOWORD(wp) >= 120 && LOWORD(wp) <= 122) || LOWORD(wp) == 124) save_graphics();
+            }
+            if (HIWORD(wp) == BN_CLICKED && ((LOWORD(wp) >= 114 && LOWORD(wp) <= 116) || LOWORD(wp) == 119) && !child && !standalone)
+                save_graphics();
+            return 0;
+        case WM_APP + 1:
+            if (!standalone && !install_location()) return 0;
+            if (!pending_disc.empty()) click(true, false, pending_disc);
+            else if (!standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
+                click(false, true);
+            if (IsWindow(h) && !child && !standalone) updates::check(h, false);
+            return 0;
+        case WM_COPYDATA: {
+            auto packet = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+            if (packet->dwData != 1 || !packet->lpData || packet->cbData > 65536 || packet->cbData < sizeof(wchar_t) ||
+                packet->cbData % sizeof(wchar_t) || child || reserved) return FALSE;
+            auto str = static_cast<const wchar_t*>(packet->lpData);
+            std::wstring path(str, packet->cbData / sizeof(wchar_t));
+            if (path.back() != L'\0') return FALSE;
+            path.pop_back();
+            if (path.find(L'\0') != std::wstring::npos || !fs::path(path).is_absolute() || !fs::is_regular_file(path)) return FALSE;
+            pending_disc = path;
+            PostMessageW(h, WM_APP + 2, 0, 0);
+            return TRUE;
+        }
+        case WM_APP + 2:
+            click(true, false, pending_disc);
+            return 0;
+        case updates::reserve_install:
+            if (child || !updates::owns_check(static_cast<DWORD>(wp))) return FALSE;
+            reserved = true;
+            refresh(L"Installing the launcher update…");
+            SetTimer(h, 2, 500, nullptr);
+            return TRUE;
+        case updates::installer_started:
+            if (reserved && updates::owns_check(static_cast<DWORD>(wp))) DestroyWindow(h);
+            return 0;
+        case WM_TIMER:
+            if (wp == 2) {
+                if (!updates::running()) { KillTimer(h, 2); reserved = false; refresh(); }
+                return 0;
+            }
+            if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
+                DWORD code = finish();
+                KillTimer(h, 1);
+                ShowWindow(h, SW_RESTORE);
+                read_graphics();
+                refresh(code ? L"The process stopped. Open Log for the error." :
+                        preparing ? L"Setup complete. Select Play." : nullptr);
+                if (code && preparing) build_progress(true);
+                updates::check(h, false);
+            } else if (child && preparing) build_progress();
+            return 0;
+        case WM_CLOSE:
+            if (child && !preparing) { ShowWindow(h, SW_MINIMIZE); return 0; }
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (options)
+                DestroyMenu(options);
+            view::destroy();
+            updates::cancel();
+            if (setup_job) { CloseHandle(setup_job); setup_job = nullptr; }
+            PostQuitMessage(0);
+            return 0;
+        }
+    } catch (const std::exception& e) { MessageBoxA(h, e.what(), "Command Mission Recomp", MB_ICONERROR); }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    int n = 0;
+    auto raw = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!raw) return 1;
+    std::vector<std::wstring> args(raw + 1, raw + n);
+    LocalFree(raw);
+    try {
+        paths();
+        if (args.size() == 5 && args[0] == L"--apply-update" && (args[1] == L"Portable" || args[1] == L"Standard") &&
+            fs::path(args[2]).is_absolute()) {
+            // The portable launcher and the updater DLL may both be locked until these processes exit.
+            for (size_t i : {3, 4}) {
+                DWORD pid = std::stoul(args[i]);
+                HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                if (!old && GetLastError() == ERROR_INVALID_PARAMETER) continue;
+                if (!old) throw std::runtime_error("Windows could not wait for the open launcher to exit.");
+                DWORD result = WaitForSingleObject(old, 30000);
+                CloseHandle(old);
+                if (result != WAIT_OBJECT_0) throw std::runtime_error("Close the running launcher and retry the update.");
+            }
+            bundle::open_launcher(bundle::install(args[1], args[2]));
+            return 0;
+        }
+        // Previously released WinSparkle launchers pass the original installer arguments.
+        if (args == std::vector<std::wstring>{L"/S", L"/RELAUNCH"}) {
+            auto installed = bundle::install(L"Standard");
+            for (int i = 0; i < 100; ++i) {
+                HANDLE running = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\CommandMissionRecompLauncher");
+                if (!running) break;
+                CloseHandle(running);
+                Sleep(100);
+            }
+            bundle::open_launcher(installed);
+            return 0;
+        }
+        if (args.size() == 3 && args[0] == L"--install" && (args[1] == L"Portable" || args[1] == L"Standard") &&
+            fs::path(args[2]).is_absolute())
+            return bundle::install(args[1], args[2]).empty() ? 1 : 0;
+        if (args.size() == 4 && args[0] == L"--check-release")
+            return updates::worker(reinterpret_cast<HWND>(std::stoull(args[1])), args[2] == L"manual", std::stoul(args[3]));
+        find_previous(root.parent_path(), previous);
+        if (!previous_installations.empty() && previous_installations != root.parent_path())
+            find_previous(previous_installations, previous);
+        if (args.size() == 2 && args[0] == L"--setup-disc") pending_disc = fs::absolute(args[1]);
+        else if (!args.empty()) {
+            if (args[0] == L"--prepare" && (args.size() == 2 || (args.size() == 4 && args[2] == L"--dolphin-sys")))
+                start(setup(args[1], args.size() == 4 ? fs::path(args[3]) : fs::path{}), true);
+            else if (args[0] == L"--update-game" && ready(region) && args.size() == 1) return 0;
+            else if (args[0] == L"--update-game" && !previous.empty() &&
+                     (args.size() == 1 || (args.size() == 3 && args[1] == L"--dolphin-sys")))
+                start(setup(previous, args.size() == 3 ? fs::path(args[2]) : fs::path{}, true), true);
+            else if (args[0] == L"--verify" && args.size() == 1) start(game(L"en", true), false, true);
+            else throw std::runtime_error("Use --prepare IMAGE for first setup, --update-game to rebuild an installation, or --verify.");
+            WaitForSingleObject(child, INFINITE);
+            return int(finish());
+        }
+        if (pending_disc.empty() && !portable && updates::open_installed_version()) return 0;
+        std::wstring window_class = L"CommandMissionRecompLauncher";
+        if (portable) {
+            auto folder = source.parent_path().wstring();
+            CharLowerBuffW(folder.data(), static_cast<DWORD>(folder.size()));
+            window_class += L".Portable." + std::to_wstring(std::hash<std::wstring>{}(folder));
+        }
+        HANDLE single = CreateMutexW(nullptr, FALSE, (L"Local\\" + window_class).c_str());
+        if (!single || GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (auto other = FindWindowW(window_class.c_str(), nullptr)) {
+                ShowWindow(other, SW_RESTORE); SetForegroundWindow(other);
+                if (!pending_disc.empty()) {
+                    auto path = pending_disc.wstring();
+                    COPYDATASTRUCT packet{1, static_cast<DWORD>((path.size()+1)*sizeof(wchar_t)), path.data()};
+                    SendMessageTimeoutW(other, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG, 2000, nullptr);
+                }
+            }
+            return 0;
+        }
+        view::enable_dpi();
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = window_proc;
+        wc.hInstance = instance;
+        wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.hbrBackground = nullptr;
+        wc.lpszClassName = window_class.c_str();
+        if (!RegisterClassW(&wc)) return 1;
+        const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+        const RECT r = view::initial_bounds(style);
+        auto h = CreateWindowW(wc.lpszClassName, L"Command Mission Recomp " MMXCM_VERSION_W, style, r.left, r.top,
+                               r.right - r.left, r.bottom - r.top, nullptr, nullptr, instance, nullptr);
+        if (!h) return 1;
+        ShowWindow(h, show);
+        PostMessageW(h, WM_APP + 1, 0, 0);
+        SetFocus(IsWindowEnabled(action) ? action : choose_disc);
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && msg.hwnd) {
+                wchar_t cls[16]{};
+                GetClassNameW(msg.hwnd, cls, 16);
+                if (_wcsicmp(cls, L"BUTTON") == 0) {
+                    SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+                    continue;
+                }
+            }
+            if (!IsDialogMessageW(h, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        }
+        return 0;
+    } catch (const std::exception& e) {
+        if (args.empty() || args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")
+            MessageBoxA(nullptr, e.what(), "Command Mission Recomp", MB_ICONERROR);
+        else std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    }
+}
