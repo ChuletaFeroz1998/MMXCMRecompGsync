@@ -1,12 +1,14 @@
 # Command Mission Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMXCMRecomp?style=flat)](https://github.com/desmou/MMXCMRecomp)
-[![Windows preview 0.1.0](https://img.shields.io/badge/Windows_preview-v0.1.0-blue)](https://github.com/desmou/MMXCMRecomp/releases/tag/v0.1.0)
+[![Windows preview 0.1.1](https://img.shields.io/badge/Windows_preview-v0.1.1-blue)](https://github.com/desmou/MMXCMRecomp/releases/tag/v0.1.1)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-**Mega Man X: Command Mission** for GameCube runs natively on PC using a copy you build from your own disc. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMXCMRecomp/releases/download/v0.1.0/Command-Mission-Recomp-Windows-x64.exe) · [0.1.0 release notes](release/notes-0.1.0.md)
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-> **European GameCube disc required.** Use revision zero, disc ID `GXRP08`, in RVZ, ISO or raw GCM format. The disc includes English, French and German. The launcher opens RVZ directly.
+**Mega Man X: Command Mission** for GameCube runs natively on PC using a copy you build from your own disc. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMXCMRecomp/releases/download/v0.1.1/Command-Mission-Recomp-Windows-x64.exe) · [0.1.1 release notes](release/notes-0.1.1.md)
+
+> **European GameCube disc required.** Use revision zero, disc ID `GXRP08`, in RVZ, ISO, raw GCM or GCZ format. The disc includes English, French and German. The launcher opens RVZ directly.
 
 ## What you need
 
@@ -19,6 +21,10 @@ An Intel or AMD x64 Windows PC with an OpenGL 4.1 driver, a writable install fol
 1. Open **Command-Mission-Recomp-Windows-x64.exe** and click **Choose RVZ…** when you’re ready to select your disc image.
 2. Choose **Standard** for a Start menu shortcut and account-based saves, or **Portable** to keep the game and saves together. Select a writable folder and click **Install**.
 3. Let the launcher verify the disc and build the game. **Build & updates → Open Log** shows progress.
+
+**Using RecompLauncher.** Extract the Windows x64 ZIP to a library folder, keeping the EXE and `recomplauncher.json` together. In RecompLauncher, enable **Settings → Developers → Developer tools**, then choose **Add a build** and select that folder. In Easy Setup, choose your European disc and start the build. Play opens the game directly, including offline after setup. The game page offers language and display options. Leave a display option on **In-game setting** to use your saved preference.
+
+Managed saves, bindings and graphics preferences live under `recompdata` in that library folder. RecompLauncher manages updates; its Saves tab can back up the memory card and preferences. The original ISO/GCM has 1,459,978,240 bytes and CRC32 `d2c90d02`. Compressed images can differ in size and checksum; setup also verifies the executable and extracted files.
 
 ### 2. Add texture packs (optional)
 

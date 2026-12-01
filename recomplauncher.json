@@ -1,0 +1,124 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Mega Man X: Command Mission Recomp",
+  "repo": "desmou/MMXCMRecomp",
+  "system": {"windows": {"graphics": {"opengl": "4.1"}}},
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "European GameCube disc, revision 0 (GXRP08): .rvz, .iso, .gcm or .gcz",
+      "formats": [{"type": "file", "extensions": ["rvz", "iso", "gcm", "gcz"]}],
+      "check": {"ids": ["GXRP08"]},
+      "dumps": [{"name": "European revision 0 (uncompressed)", "size": 1459978240, "crc32": "d2c90d02"}]
+    }
+  ],
+  "start": {"program": ["Command-Mission-Recomp-Windows-x64.exe"], "args": ["--play"]},
+  "prepare": {
+    "program": ["Command-Mission-Recomp-Windows-x64.exe"],
+    "args": ["--prepare-content", "--game={input:game}"],
+    "label": "Download build tools and build the game from your disc",
+    "keeps_copy": true,
+    "done": [
+      "{data}/Installations/fe2f83d5735febac/GXRP08/ready",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/native/wiiboot.exe",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/native/SDL3.dll",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/extract/sys/main.dol",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/generated/symbols.tsv",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/extract/files/data/rkrpg_1.fst",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/dsp_coef.bin",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/font_western.bin",
+      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/font_japanese.bin"
+    ]
+  },
+  "saves": ["{data}/Memory Cards/GXRP08.raw", "{data}/keys.txt", "{data}/graphics.cfg"],
+  "folders": {
+    "game": [{"path": "{data}/Installations"}],
+    "saves": [{"path": "{data}/Memory Cards"}],
+    "logs": [{"path": "{data}/logs"}],
+    "textures": [{"path": "{data}/Texture Packs"}]
+  },
+  "settings": [
+    {
+      "id": "language",
+      "label": "Console language",
+      "group": "Game",
+      "help": "A new memory card uses this language. Existing saves restore their own language.",
+      "in": "args",
+      "choices": [
+        {"label": "English", "args": ["--language=en"]},
+        {"label": "Français", "args": ["--language=fr"]},
+        {"label": "Deutsch", "args": ["--language=de"]}
+      ]
+    },
+    {
+      "id": "window",
+      "label": "Window mode",
+      "group": "Display",
+      "help": "Automatic opens fullscreen in Big Picture and windowed on desktop.",
+      "in": "args",
+      "choices": [
+        {"label": "Automatic", "args": []},
+        {"label": "Windowed", "args": ["--windowed"]},
+        {"label": "Fullscreen", "args": ["--fullscreen"]}
+      ]
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Widescreen expands the view to 16:9.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Original (4:3)", "args": ["--aspect=4:3"]},
+        {"label": "Widescreen (16:9)", "args": ["--aspect=16:9"]}
+      ]
+    },
+    {
+      "id": "scale",
+      "label": "Render scale",
+      "group": "Display",
+      "help": "Supersampling renders above output resolution and downsamples the image.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "100%", "args": ["--render-scale=100"]},
+        {"label": "150%", "args": ["--render-scale=150"]},
+        {"label": "200%", "args": ["--render-scale=200"]}
+      ]
+    },
+    {
+      "id": "msaa",
+      "label": "Antialiasing",
+      "group": "Display",
+      "help": "The renderer uses the highest supported sample count up to this choice.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--msaa=0"]},
+        {"label": "2× MSAA", "args": ["--msaa=2"]},
+        {"label": "4× MSAA", "args": ["--msaa=4"]},
+        {"label": "8× MSAA", "args": ["--msaa=8"]}
+      ]
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "help": "Synchronize frame presentation with the display.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "Off", "args": ["--vsync=off"]},
+        {"label": "On", "args": ["--vsync=on"]}
+      ]
+    }
+  ],
+  "actions": [
+    {"id": "logs", "label": "Open logs", "open": "logs"},
+    {"id": "textures", "label": "Open texture packs", "open": "textures"}
+  ],
+  "looks": {"allowed": false, "reason": "The native renderer is built from your disc and runs in a separate executable."}
+}

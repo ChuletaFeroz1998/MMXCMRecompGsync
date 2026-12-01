@@ -42,7 +42,7 @@ def manifest_entries(data):
                 or any(p.startswith(".") and p not in {".github", ".gitignore", ".gitattributes"} for p in path.parts)
                 or private.intersection(path.parts) or name in entries or name == MANIFEST
                 or (path.suffix not in allowed and path.name not in {"LICENSE", ".gitignore", ".gitattributes"}
-                    and name not in {".github/workflows/community.yml",
+                    and name not in {"recomplauncher.json", ".github/workflows/community.yml",
                                      "scripts/prepare_windows.ps1", "scripts/texture_packs.ps1", "release/install_windows.ps1", "tests/windows_install.ps1",
                                      "src/tools/windows.rc",
                                      "src/tools/windows.manifest"})):
@@ -220,7 +220,7 @@ def windows_launcher(source, work, compiler, cache, build, version, feed, key):
 
 
 def write_archive(target, prefix, files):
-    expected = {prefix + "/" + name: data for name, data in files.items()}
+    expected = {(prefix + "/" if prefix else "") + name: data for name, data in files.items()}
     with zipfile.ZipFile(target, "x") as archive:
         for name, data in sorted(expected.items()):
             item = zipfile.ZipInfo(name, (2000, 1, 1, 0, 0, 0))
@@ -274,6 +274,11 @@ def main():
     version = sha(source[MANIFEST])[:16]
     build, display = release_version(source)
     args.feed_url = update_tools.channel(args.feed_url, args.public_key)
+    profile = json.loads(source["recomplauncher.json"])
+    region = "{data}/Installations/" + runtime_revision(source)[:16] + "/GXRP08/"
+    if (profile["start"]["program"] != [WINDOWS_EXE] or profile["prepare"]["program"] != [WINDOWS_EXE]
+            or region + "ready" not in profile["prepare"]["done"]):
+        raise ValueError("Update the RecompLauncher program or preparation paths for this runtime.")
     if args.check:
         print(f"Verified {len(source)} public source files ({version})")
         return
@@ -294,7 +299,10 @@ def main():
         compiler = args.windows_cxx.absolute() if args.windows_cxx else None
         binary = windows_launcher(source, work, compiler, args.update_tools, build, display, args.feed_url, args.public_key)
         (result / WINDOWS_EXE).write_bytes(binary)
-        (result / "SHA256SUMS").write_bytes(f"{sha(binary)}  {WINDOWS_EXE}\n".encode("ascii"))
+        catalog_zip = f"Command-Mission-Recomp-v{display}-Windows-x64.zip"
+        write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
+        (result / "SHA256SUMS").write_bytes(
+            f"{sha(binary)}  {WINDOWS_EXE}\n{sha((result / catalog_zip).read_bytes())}  {catalog_zip}\n".encode("ascii"))
         result.rename(destination)
     print(destination)
 
