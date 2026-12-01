@@ -24,7 +24,7 @@ An Intel or AMD x64 Windows PC with an OpenGL 4.1 driver, a writable install fol
 
 **Using RecompLauncher.** Extract the Windows x64 ZIP to a library folder, keeping the EXE and `recomplauncher.json` together. In RecompLauncher, enable **Settings → Developers → Developer tools**, then choose **Add a build** and select that folder. In Easy Setup, choose your European disc and start the build. Play opens the game directly, including offline after setup. The game page offers language and display options. Leave a display option on **In-game setting** to use your saved preference.
 
-Managed saves, bindings and graphics preferences live under `recompdata` in that library folder. RecompLauncher manages updates; its Saves tab can back up the memory card and preferences. The original ISO/GCM has 1,459,978,240 bytes and CRC32 `d2c90d02`. Compressed images can differ in size and checksum; setup also verifies the executable and extracted files.
+Managed saves, bindings and graphics preferences live under `recompdata` in that library folder. For a catalog install, RecompLauncher manages updates and can back up the memory card and preferences. For a local **Add a build** entry, copy `recompdata/Memory Cards/GXRP08.raw`, `recompdata/keys.txt` and `recompdata/graphics.cfg` to back them up. The original ISO/GCM has 1,459,978,240 bytes and CRC32 `d2c90d02`. Compressed images can differ in size and checksum; setup also verifies the executable and extracted files.
 
 ### 2. Add texture packs (optional)
 
