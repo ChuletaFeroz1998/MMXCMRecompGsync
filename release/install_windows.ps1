@@ -1,8 +1,10 @@
 # The standalone player supplies its embedded support ZIP and its own executable.
 param([string]$Archive, [string]$Digest, [int]$Build, [string]$Destination,
-      [ValidateSet('Standard', 'Portable', 'Existing')][string]$Mode = 'Standard',
+      [ValidateSet('Standard', 'Portable', 'Existing', 'Managed')][string]$Mode = 'Standard',
       [switch]$Silent, [switch]$Relaunch, [string]$LauncherFile, [string]$ResultFile)
 $ErrorActionPreference = 'Stop'
+# A parent PowerShell 7 process may pass a module path without the Windows PowerShell modules.
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 [AppContext]::SetSwitch('Switch.System.IO.UseLegacyPathHandling', $false)
 [AppContext]::SetSwitch('Switch.System.IO.BlockLongPaths', $false)
 
@@ -155,7 +157,8 @@ function Get-RegisteredPlayer($Registry, $DefaultFolder) {
 function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registry, $DefaultFolder, $StartPrograms, $SingleExe, $ReuseExisting = $false) {
     $name = 'Command Mission Recomp'
     $root = Get-InstallFolder $Folder
-    $portable = $Mode -eq 'Portable'
+    $managed = $Mode -eq 'Managed'
+    $portable = $managed -or $Mode -eq 'Portable'
     $target = $root
     $priorData = ''
     if (!$portable) {
@@ -206,12 +209,12 @@ function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registr
         [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $stage)
         $payload = Join-Path $stage $name
         if ($SingleExe) {
-            [IO.File]::Copy($SingleExe, (Join-Path $payload "$name.exe"))
+            if (!$managed) { [IO.File]::Copy($SingleExe, (Join-Path $payload "$name.exe")) }
             [IO.File]::WriteAllText((Join-Path $payload 'launcher-support.txt'), $Digest.ToLowerInvariant())
         }
-        if ($portable) { [IO.File]::WriteAllText((Join-Path $payload 'portable.txt'), $Build.ToString()) }
-        else { [IO.File]::WriteAllText((Join-Path $payload 'installed.txt'), $priorData) }
-        $known = [IO.File]::Exists((Join-Path $target "$name.exe")) -and
+        if ($portable -and !$managed) { [IO.File]::WriteAllText((Join-Path $payload 'portable.txt'), $Build.ToString()) }
+        elseif (!$portable) { [IO.File]::WriteAllText((Join-Path $payload 'installed.txt'), $priorData) }
+        $known = ($managed -or [IO.File]::Exists((Join-Path $target "$name.exe"))) -and
                  [IO.File]::Exists((Join-Path $target 'Source\scripts\build_windows.py'))
         # Only replace files in the verified payload. An existing Data folder belongs to the player.
         foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File) {
@@ -264,6 +267,7 @@ function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registr
             $key.SetValue('InstalledBuild', $Build, 'DWord')
         } finally { $key.Dispose() }
     }
+    if ($managed) { return $target }
     return $launcher
 }
 

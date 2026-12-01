@@ -1,6 +1,8 @@
 # First-run worker launched in the setup job with stdout and stderr in setup.log.
 # Cache the verified ZIP. Each build gets its own isolated interpreter and import paths.
 $ErrorActionPreference = 'Stop'
+# A parent PowerShell 7 process may pass a module path without the Windows PowerShell modules.
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
 $ProgressPreference = 'SilentlyContinue'
 $version = '3.14.8'
 $name = "python-$version-embed-amd64.zip"

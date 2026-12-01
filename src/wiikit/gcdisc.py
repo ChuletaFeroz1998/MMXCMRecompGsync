@@ -4,7 +4,7 @@ import os
 import ntpath
 import struct
 
-from . import rvz
+from . import gcz, rvz
 
 GC_MAGIC = 0xC2339F3D
 WII_MAGIC = 0x5D1C9EA3
@@ -15,6 +15,8 @@ def open_disc(path):
         magic = source.read(4)
     if magic in (b"RVZ\x01", b"WIA\x01"):
         return rvz.Rvz(path)
+    if magic == gcz.MAGIC:
+        return gcz.Reader(path)
     return open(path, "rb")
 
 

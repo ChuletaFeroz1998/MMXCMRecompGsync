@@ -25,6 +25,7 @@
 #include "rt.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <string_view>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -2667,7 +2668,14 @@ void setup() {
 // ---- the game's side ------------------------------------------------------------------------------
 bool video_enabled() { return opt.enabled; }
 bool video_async_draw_done() { return async_draw_done.load(std::memory_order_relaxed); }
-void video_configure(const VideoOptions& o) { opt = o; efb_scale = std::max(1, o.scale); }
+void video_configure(const VideoOptions& o) {
+    opt = o;
+    efb_scale = std::max(1, o.scale);
+    if (const char* pad = std::getenv("RECOMPLAUNCHER_PAD")) {
+        if (std::string_view(pad) == "playstation") prompt_profile.last = controls::Style::PlayStation;
+        else if (std::string_view(pad) == "xbox") prompt_profile.last = controls::Style::Xbox;
+    }
+}
 
 const controls::Labels& controls::prompt_labels() { return active_labels; }
 uint64_t controls::prompt_revision() { return label_revision; }

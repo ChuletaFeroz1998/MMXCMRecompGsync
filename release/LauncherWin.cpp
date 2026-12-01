@@ -24,7 +24,7 @@ namespace view = launcher_view;
 using view::Page;
 namespace {
 fs::path source, data, root, region, previous, log_path, previous_installations, pending_disc;
-bool portable, standalone;
+bool portable, standalone, managed;
 HWND main_window, status, action, languages, log_button, rebuild, choose_disc, check_update;
 HWND resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times, controls_button;
 HWND hdr_output, paper_white, peak_brightness, texture_packs_button, new_game_mode;
@@ -53,7 +53,17 @@ void paths() {
     standalone = portable && !fs::is_regular_file(app / L"portable.txt") && !fs::is_regular_file(source / L"scripts/build_windows.py");
     data = (portable ? app : app.parent_path()) / L"Data";
     fs::path installations = env(L"MMXCM_INSTALL_ROOT");
-    if (!installations.empty()) {
+    fs::path library_data = env(L"RECOMPLAUNCHER_DATA");
+    managed = env(L"RECOMPLAUNCHER") == L"1" || !library_data.empty();
+    if (managed) {
+        if (!library_data.empty() && !library_data.is_absolute())
+            throw std::runtime_error("RecompLauncher must supply an absolute data folder.");
+        data = library_data.empty() ? app / L"recompdata" : library_data;
+        source = data / L"cache/support" / MMXCM_SUPPORT_SHA / L"Source";
+        portable = true;
+        standalone = false;
+        installations = data / L"Installations";
+    } else if (!installations.empty()) {
         data = fs::absolute(installations).parent_path();
     } else if (!portable) {
         std::string prior;
@@ -65,12 +75,13 @@ void paths() {
             previous_installations = fs::path(appdata) / L"Command Mission Recomp" / L"Installations";
     }
     if (installations.empty()) installations = data / L"Installations";
-    updates::set_location(portable, data);
-    if (!SetEnvironmentVariableW(L"MMXCM_TOOL_CACHE", (data / L"Tools").c_str()))
+    updates::set_location(portable, data, managed);
+    if (!SetEnvironmentVariableW(L"MMXCM_TOOL_CACHE", (data / (managed ? L"cache/tools" : L"Tools")).c_str()))
         throw std::runtime_error("Cannot set the build tools folder.");
     root = fs::absolute(installations) / MMXCM_RUNTIME_ID;
     region = root / L"GXRP08";
-    if (fs::is_regular_file(root / L"setup.log")) log_path = root / L"setup.log";
+    auto setup_log = (managed ? data / L"logs" : root) / L"setup.log";
+    if (fs::is_regular_file(setup_log)) log_path = setup_log;
 }
 
 bool ready(const fs::path& region) {
@@ -112,6 +123,12 @@ bool have_support() {
 
 bool install_location(const fs::path& disc = {}, bool interactive = true, bool choose_again = false) {
     if (!choose_again && have_support()) return true;
+    if (managed) {
+        if (choose_again) return false;
+        bundle::install(L"Managed", source.parent_path());
+        if (!have_support()) throw std::runtime_error("Reinstall the game package from RecompLauncher.");
+        return true;
+    }
     auto app = source.parent_path();
     bool prompt = interactive && (standalone || choose_again);
     auto exe = prompt ? bundle::install() : bundle::install(portable ? L"Portable" : L"Standard", portable ? app : app.parent_path());
@@ -164,6 +181,10 @@ std::vector<std::wstring> setup(const fs::path& input, const fs::path& sys, bool
         command = {(fs::path(system) / L"WindowsPowerShell/v1.0/powershell.exe").wstring(),
                    L"-NoLogo", L"-NoProfile", L"-NonInteractive", L"-ExecutionPolicy", L"Bypass", L"-File", worker.wstring()};
     }
+    if (managed) {
+        command.push_back(L"--managed");
+        if (ready(region)) command.push_back(L"--built");
+    }
     if (reuse) command.push_back(L"--reuse-install");
     command.insert(command.end(), {fs::absolute(input).wstring(), L"--build-root", root.wstring()});
     if (!sys.empty()) command.insert(command.end(), {L"--dolphin-sys", fs::absolute(sys).wstring()});
@@ -207,6 +228,10 @@ std::vector<std::wstring> game(const wchar_t* language, bool verify) {
         args.insert(args.end(), {L"--card", (prefs / L"Memory Cards/GXRP08.raw").wstring(),
                                  L"--graphics-config", (prefs / L"graphics.cfg").wstring()});
     }
+    if (managed) {
+        auto cache = (data / L"cache/shaders" / MMXCM_RUNTIME_ID).lexically_relative(selected);
+        args.insert(args.end(), {L"--shader-cache", cache.wstring()});
+    }
     if (!verify) {
         args.insert(args.end(), {L"--keys", controls_file(selected).wstring()});
         if (env(L"MMXCM_NO_AUDIO") == L"1") args.emplace_back(L"--no-audio");
@@ -216,8 +241,9 @@ std::vector<std::wstring> game(const wchar_t* language, bool verify) {
 
 void start(const std::vector<std::wstring>& args, bool install, bool verify = false, const wchar_t* run_log = L"play.log") {
     updates::cancel();
-    fs::create_directories(root);
-    log_path = root / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
+    auto logs = managed ? data / L"logs" : root;
+    fs::create_directories(logs);
+    log_path = logs / (install ? L"setup.log" : verify ? L"verify.log" : run_log);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -297,6 +323,68 @@ void write_setting(const fs::path& path, const std::string& text) {
         fs::remove(temp, ec);
         throw std::system_error(failure, std::system_category(), "Windows could not save the setting to the game folder");
     }
+}
+
+// RecompLauncher captures the prepare process's standard output and tracks Play until exit.
+int managed_prepare(const std::vector<std::wstring>& args) {
+    fs::path image;
+    if (args.size() == 2 && args[1].starts_with(L"--game=")) image = args[1].substr(7);
+    else if (args.size() != 1) throw std::runtime_error("Use --prepare-content --game=PATH.");
+    if (image.empty() && ready(region)) {
+        std::puts("progress 1 Already built");
+        return 0;
+    }
+    auto retained = fs::is_regular_file(region / L"extract/sys/main.dol") ? region : previous;
+    if (image.empty() && retained.empty()) throw std::runtime_error("Select your European GameCube disc (GXRP08) to build.");
+    std::puts("progress 0.01 Preparing build tools");
+    std::fflush(stdout);
+    start(setup(image.empty() ? retained : image, {}, image.empty()), true);
+    std::ifstream log(log_path, std::ios::binary);
+    if (!log) throw std::runtime_error("Could not read the setup log.");
+    char buffer[8192];
+    DWORD state;
+    do {
+        state = WaitForSingleObject(child, 200);
+        log.clear();
+        while (log.read(buffer, sizeof(buffer)) || log.gcount()) {
+            std::fwrite(buffer, 1, log.gcount(), stdout);
+        }
+        std::fflush(stdout);
+    } while (state == WAIT_TIMEOUT);
+    if (state != WAIT_OBJECT_0) throw std::runtime_error("Could not wait for disc setup.");
+    return int(finish());
+}
+
+int managed_play(const std::vector<std::wstring>& args) {
+    if (!ready(region)) throw std::runtime_error("Set up your European GameCube disc before pressing Play.");
+    const wchar_t* language = L"en";
+    bool fullscreen = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture";
+    auto prefs = graphics_file();
+    std::ifstream input(prefs);
+    auto settings = read_graphics_settings(input);
+    input.close();
+    auto original = settings;
+    for (size_t i = 1; i < args.size(); ++i) {
+        const auto& arg = args[i];
+        if (arg == L"--language=en") language = L"en";
+        else if (arg == L"--language=fr") language = L"fr";
+        else if (arg == L"--language=de") language = L"de";
+        else if (arg == L"--fullscreen") fullscreen = true;
+        else if (arg == L"--windowed") fullscreen = false;
+        else if (arg == L"--aspect=16:9" || arg == L"--aspect=4:3") settings.widescreen = arg == L"--aspect=16:9";
+        else if (arg == L"--vsync=on" || arg == L"--vsync=off") settings.vsync = arg == L"--vsync=on";
+        else if (arg == L"--msaa=0" || arg == L"--msaa=2" || arg == L"--msaa=4" || arg == L"--msaa=8")
+            settings.samples = arg.back() - L'0';
+        else if (arg == L"--render-scale=100" || arg == L"--render-scale=150" || arg == L"--render-scale=200")
+            settings.supersampling = std::stoi(arg.substr(15));
+        else throw std::runtime_error("Unsupported Play option. Review your RecompLauncher launch options.");
+    }
+    if (settings != original) write_setting(prefs, graphics_settings_text(settings));
+    auto command = game(language, false);
+    if (fullscreen) command.push_back(L"--fullscreen");
+    start(command, false);
+    WaitForSingleObject(child, INFINITE);
+    return int(finish());
 }
 
 void item(HWND box, int value, const wchar_t* label) {
@@ -409,18 +497,19 @@ void refresh(const wchar_t* message = nullptr) {
     bool idle = !child && !reserved;
     EnableWindow(action, current && idle);
     EnableWindow(choose_disc, idle && !current);
-    EnableWindow(check_update, idle);
+    EnableWindow(check_update, idle && !managed);
+    if (managed) SetWindowTextW(check_update, L"Updated by RecompLauncher");
     EnableWindow(texture_packs_button, idle && !standalone);
     SetWindowTextW(rebuild, standalone ? L"Use existing installation…" : L"Update Game");
-    EnableWindow(change_folder, idle);
+    EnableWindow(change_folder, idle && !managed);
     EnableWindow(alternate_disc, idle && !current);
     EnableWindow(automatic_updates, idle && updates::configured());
     SendMessageW(automatic_updates, BM_SETCHECK, updates::automatic() ? BST_CHECKED : BST_UNCHECKED, 0);
-    EnableWindow(rebuild, !child && !reserved);
-    EnableMenuItem(options, 104, MF_BYCOMMAND | (idle ? MF_ENABLED : MF_GRAYED));
+    EnableWindow(rebuild, idle && !managed);
+    EnableMenuItem(options, 104, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 105, MF_BYCOMMAND | (updates::configured() ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
-    EnableMenuItem(options, 107, MF_BYCOMMAND | (idle ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
     for (auto control : {languages, resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times,
                          hdr_output,paper_white,peak_brightness,new_game_mode})
@@ -446,7 +535,7 @@ void click(bool disc = false, bool reuse = false, fs::path input = {}) {
         ShowWindow(main_window, SW_MINIMIZE);
     } else {
         if (ready(region)) { refresh(); return; }
-        if (input.empty()) input = reuse ? previous : choose(main_window, L"Choose your European GameCube disc", L"GameCube disc images (*.rvz; *.iso; *.gcm)\0*.rvz;*.iso;*.gcm\0All files\0*.*\0");
+        if (input.empty()) input = reuse ? previous : choose(main_window, L"Choose your European GameCube disc", L"GameCube disc images (*.rvz; *.iso; *.gcm; *.gcz)\0*.rvz;*.iso;*.gcm;*.gcz\0All files\0*.*\0");
         if (input.empty()) return;
         if (!install_location(input)) return;
         read_graphics();
@@ -662,7 +751,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == 101) {
                 if (standalone)
                     MessageBoxW(h,
-                                L"Select Choose RVZ… and open an RVZ, ISO or GCM image made from your European "
+                                L"Select Choose RVZ… and open an RVZ, ISO, GCM or GCZ image made from your European "
                                 L"GameCube disc (GXRP08).\n\n"
                                 L"Choose a writable folder. Portable keeps the game and saves together. Standard "
                                 L"adds a Start menu shortcut and stores your saves in your Windows profile.\n\n"
@@ -687,7 +776,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 refresh(L"Editing control bindings.");
                 SetTimer(h, 1, 300, nullptr);
             }
-            if (LOWORD(wp) == 103 && !child && !reserved) {
+            if (LOWORD(wp) == 103 && !managed && !child && !reserved) {
                 if (standalone) {
                     auto installed = bundle::install(L"Existing");
                     if (!installed.empty()) {
@@ -696,7 +785,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 } else click(false, true);
             }
-            if (LOWORD(wp) == 104 && !child && !reserved) {
+            if (LOWORD(wp) == 104 && !managed && !child && !reserved) {
                 if (!updates::configured()) {
                     if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open",
                             L"https://github.com/desmou/MMXCMRecomp/releases", nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
@@ -728,7 +817,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP + 1:
             if (!standalone && !install_location()) return 0;
             if (!pending_disc.empty()) click(true, false, pending_disc);
-            else if (!standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
+            else if (!managed && !standalone && !ready(region) && !previous.empty() && !fs::exists(root / L"setup.log"))
                 click(false, true);
             if (IsWindow(h) && !child && !standalone) updates::check(h, false);
             return 0;
@@ -799,6 +888,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     LocalFree(raw);
     try {
         paths();
+        if (managed && !args.empty() && (args[0] == L"--apply-update" || args[0] == L"--install" ||
+                args[0] == L"--check-release" || args[0] == L"/S")) {
+            std::fprintf(stderr, "RecompLauncher manages this installation and its updates.\n");
+            return 2;
+        }
         if (args.size() == 5 && args[0] == L"--apply-update" && (args[1] == L"Portable" || args[1] == L"Standard") &&
             fs::path(args[2]).is_absolute()) {
             // The portable launcher and the updater DLL may both be locked until these processes exit.
@@ -834,6 +928,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         find_previous(root.parent_path(), previous);
         if (!previous_installations.empty() && previous_installations != root.parent_path())
             find_previous(previous_installations, previous);
+        if (managed && !args.empty() && args[0] == L"--prepare-content") return managed_prepare(args);
+        if (managed && !args.empty() && args[0] == L"--play") return managed_play(args);
         if (args.size() == 2 && args[0] == L"--setup-disc") pending_disc = fs::absolute(args[1]);
         else if (!args.empty()) {
             if (args[0] == L"--prepare" && (args.size() == 2 || (args.size() == 4 && args[2] == L"--dolphin-sys")))
@@ -897,7 +993,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         return 0;
     } catch (const std::exception& e) {
-        if (args.empty() || args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")
+        if (args.empty() || (!managed && (args[0] == L"--setup-disc" || args[0] == L"--apply-update" || args[0] == L"/S")))
             MessageBoxA(nullptr, e.what(), "Command Mission Recomp", MB_ICONERROR);
         else std::fprintf(stderr, "%s\n", e.what());
         return 1;

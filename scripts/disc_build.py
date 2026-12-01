@@ -57,10 +57,10 @@ def add_game_input(parser):
                         help="build an update from an existing local European installation")
 
 
-def installed_disc(previous, target):
-    if previous.resolve() == target.resolve():
+def installed_disc(previous, target, repair=False):
+    if not repair and previous.resolve() == target.resolve():
         raise ValueError("Build the update in a separate installation directory.")
-    if (previous / "ready").read_bytes().strip() != b"GXRP08":
+    if not repair and (previous / "ready").read_bytes().strip() != b"GXRP08":
         raise ValueError("The previous European installation has not finished setup.")
     tree = previous / "extract"
     with (tree / "sys/boot.bin").open("rb") as stream:
@@ -134,13 +134,13 @@ def cached_mgba(previous):
     return None
 
 
-def extract(image, region_dir, release, verify_contents=False, previous=None):
+def extract(image, region_dir, release, verify_contents=False, previous=None, fresh_image=False):
     destination = region_dir / "extract"
     def verify(tree):
         identify((tree / "sys/main.dol").read_bytes(), release.game_id)
         if verify_contents:
             verify_files(tree)
-    if destination.exists():
+    if destination.exists() and not fresh_image:
         try:
             verify(destination)
             return destination

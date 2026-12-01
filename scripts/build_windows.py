@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import os
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -110,7 +111,12 @@ def main():
                         help="directory of pinned ZIPs for offline tool acquisition")
     parser.add_argument("--mgba-archive", type=Path, default=os.environ.get("MMXCM_MGBA_ARCHIVE"))
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--built", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    def progress(fraction, label):
+        if args.managed:
+            print(f"progress {fraction} {label}", flush=True)
     try:
         if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"} or sys.maxsize <= 2**32:
             raise ValueError("Use 64-bit x64 Windows Python")
@@ -123,15 +129,30 @@ def main():
         os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", str(args.jobs))
         image = args.image.resolve() if args.image else None
         previous = args.reuse_install
-        release = installed_disc(previous, args.build_root / "GXRP08") if previous else inspect_disc(image)
+        progress(0.05, "Checking European disc")
+        target = args.build_root / "GXRP08"
+        repair = args.managed and previous is not None and previous.resolve() == target.resolve()
+        release = installed_disc(previous, target, repair=repair) if previous else inspect_disc(image)
         print(f"Identified {release.game_id}, DOL SHA-256 {release.dol_sha256}", flush=True)
         region = args.build_root.resolve() / release.game_id
         region.mkdir(parents=True, exist_ok=True)
         cache = (args.tool_cache or Path(os.environ["LOCALAPPDATA"]) / "Command Mission Recomp" / "Tools").resolve()
         with exclusive(region / "build.lock"):
             marker = region / "ready"
+            stamp = region / "verified-input.json"
+            identity = None
+            if args.managed and image:
+                stat = image.stat()
+                identity = json.dumps([str(image), stat.st_size, stat.st_mtime_ns, stat.st_ino])
+            same = identity is not None and stamp.is_file() and stamp.read_text(encoding="utf-8") == identity
+            if args.managed and args.built and same and marker.is_file():
+                progress(1, "Already built")
+                return
             marker.unlink(missing_ok=True)
-            extracted = extract(image, region, release, verify_contents=True, previous=previous)
+            progress(0.12, "Verifying and extracting game files")
+            extracted = extract(image, region, release, verify_contents=True, previous=previous,
+                                fresh_image=identity is not None and not same)
+            progress(0.3, "Preparing the compiler and support files")
             cache.mkdir(parents=True, exist_ok=True)
             with exclusive(cache / "tools.lock"):
                 resources = install_support(region, previous, cache / "support", args.dolphin_sys,
@@ -141,6 +162,7 @@ def main():
             cmake = cmake / CMAKE / "bin/cmake.exe"
             ninja = ninja / "ninja.exe"
             os.environ["PATH"] = str(compiler) + os.pathsep + os.environ.get("PATH", "")
+            progress(0.48, "Recompiling game code")
             generated = generate(extracted, region, resources, release)
             native = region / "native"
             config = [cmake, "--fresh", "-S", generated, "-B", native, "-G", "Ninja",
@@ -154,12 +176,17 @@ def main():
             archive = args.mgba_archive or cached_mgba(previous)
             if archive:
                 config.append(f"-DMMXCM_MGBA_ARCHIVE={archive.resolve().as_posix()}")
+            progress(0.65, "Building the Windows game")
             run(config)
             run([cmake, "--build", native, "--target", "wiiboot", "--parallel", str(args.jobs)])
+            progress(0.96, "Testing the native build")
             smoke_test(region, release, "wiiboot.exe")
             pending = region / "ready.tmp"
             pending.write_bytes(b"GXRP08\n")
+            if identity is not None:
+                stamp.write_text(identity, encoding="utf-8")
             pending.replace(marker)
+            progress(1, "Ready to play")
             print(f"Ready to play: {native / 'wiiboot.exe'}", flush=True)
     except (OSError, ValueError, IndexError, struct.error, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         parser.exit(1, f"Windows setup: {error}\n")

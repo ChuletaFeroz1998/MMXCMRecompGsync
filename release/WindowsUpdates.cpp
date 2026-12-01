@@ -19,7 +19,7 @@ HANDLE check_process, cancel_event, finished;
 HWND parent;
 bool quiet;
 bool visible_check;
-bool portable;
+bool portable, externally_managed;
 std::filesystem::path ini, install_folder;
 DWORD sequence_number = 0;
 std::wstring event_name(DWORD pid, DWORD sequence) {
@@ -70,13 +70,14 @@ int apply_update(const wchar_t* verified_exe) {
     return 1;
 }
 }
-void set_location(bool enabled, const std::filesystem::path& data) {
+void set_location(bool enabled, const std::filesystem::path& data, bool managed) {
+    externally_managed = managed;
     portable = enabled;
     ini = data / L"updates.ini";
     auto app = bundle::executable().parent_path();
     install_folder = portable ? app : app.parent_path();
 }
-bool configured() { return sizeof(MMXCM_FEED) > 1 && sizeof(MMXCM_KEY) > 1; }
+bool configured() { return !externally_managed && sizeof(MMXCM_FEED) > 1 && sizeof(MMXCM_KEY) > 1; }
 bool automatic() { return configured() && setting(L"AutomaticChecks", 1) != 0; }
 void set_automatic(bool enabled) { record(L"AutomaticChecks", enabled); }
 

@@ -113,6 +113,7 @@ int main(int argc, char** argv) {
             ++i;
         } else if (!std::strcmp(argv[i], "--fullscreen")) vo.fullscreen = true;
         else if (!std::strcmp(argv[i], "--keys") && i + 1 < argc) vo.keys = argv[++i];
+        else if (!std::strcmp(argv[i], "--shader-cache") && i + 1 < argc) vo.shader_cache = argv[++i];
         else if (!std::strcmp(argv[i], "--shader-list") && i + 1 < argc) vo.shader_lists.push_back(argv[++i]);
         else if (!std::strcmp(argv[i], "--input") && i + 1 < argc) {
             std::string m = argv[++i];
@@ -137,8 +138,12 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 1 << 16);
     if (!mem_init()) rt_die("cannot reserve the guest address space");
     if (vo.keys.empty()) vo.keys = root + "/../keys.txt";
-    vo.shader_cache = root + "/../shadercache";
-    vo.shader_list = root + "/../shaderlist.txt";
+    if (vo.shader_cache.empty()) {
+        vo.shader_cache = root + "/../shadercache";
+        vo.shader_list = root + "/../shaderlist.txt";
+    } else {
+        vo.shader_list = vo.shader_cache + "/shaderlist.txt";
+    }
     const bool gamecube = disc_open(root.c_str()) && disc_is_gamecube();
     if (!gamecube) vo.widescreen = sysconf_prepare(nand.c_str(), so);
     uint32_t entry = boot_disc(root.c_str(), g_sysconf_eurgb60);
