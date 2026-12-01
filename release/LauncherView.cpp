@@ -1,13 +1,15 @@
-// Original launcher artwork drawn from lines and polygons. The disc is not needed to display it.
+// The launcher can display its artwork before the player has selected a disc.
 #define NOMINMAX
 #include "LauncherView.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <objidl.h>
+#include <shlwapi.h>
 #include <commctrl.h>
 #include <gdiplus.h>
 #include <dwmapi.h>
@@ -38,6 +40,30 @@ HBRUSH panel_brush, input_brush, footer_brush;
 HFONT body_font, action_font, title_font, heading_font, mono_font;
 ULONG_PTR graphics_token;
 constexpr float pi = 3.14159265f;
+
+struct Artwork {
+    struct Release { void operator()(IStream* stream) const { stream->Release(); } };
+    // GDI+ may read from the stream for the lifetime of the image.
+    std::unique_ptr<IStream, Release> stream;
+    std::unique_ptr<Image> image;
+
+    void load(int id) {
+        HMODULE module = GetModuleHandleW(nullptr);
+        HRSRC entry = FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+        if (!entry) return;
+        const auto* bytes = static_cast<const BYTE*>(LockResource(LoadResource(module, entry)));
+        if (!bytes) return;
+        stream.reset(SHCreateMemStream(bytes, SizeofResource(module, entry)));
+        if (stream) image.reset(Image::FromStream(stream.get()));
+        if (!image || image->GetLastStatus() != Ok || !image->GetWidth() || !image->GetHeight())
+            clear();
+    }
+    void clear() {
+        image.reset();
+        stream.reset();
+    }
+};
+Artwork backdrop, title_logo;
 
 int px(int n) { return static_cast<int>(std::lround(n * scale)); }
 RECT place(int x, int y, int w, int h) {
@@ -169,8 +195,12 @@ void hero(Gdiplus::Graphics& g) {
 void frame(Gdiplus::Graphics& g) {
     Color edge = tint(color(RGB(44, 68, 88), COLOR_WINDOWTEXT)), accent = tint(color(cyan, COLOR_HIGHLIGHT));
     fill(g, tint(color(panel, COLOR_WINDOW)), 345, 19, 630, 474);
-    if (page == Page::Home && !high_contrast)
-        hero(g);
+    if (page == Page::Home && !high_contrast) {
+        if (backdrop.image)
+            g.DrawImage(backdrop.image.get(), RectF(345, 19, 630, 630 * 9.f / 16));
+        else
+            hero(g);
+    }
     Pen outline(edge, 1);
     g.DrawRectangle(&outline, 345, 19, 630, 474);
     line(g, accent, 2, 345, 41, 345, 19);
@@ -312,12 +342,14 @@ LRESULT CALLBACK field_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id,
     return result;
 }
 void draw_surface(HDC dc) {
+    const bool show_logo = title_logo.image && !high_contrast;
     {
         Gdiplus::Graphics g(dc);
         g.Clear(tint(color(background, COLOR_WINDOW)));
         g.TranslateTransform(float(offset_x), float(offset_y));
         g.ScaleTransform(float(scale), float(scale));
         g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
         if (!high_contrast) {
             LinearGradientBrush side(RectF(0, 0, left, 512), Color(255, 20, 45, 62), Color(255, 12, 24, 40),
                                      72.0f);
@@ -327,8 +359,14 @@ void draw_surface(HDC dc) {
                 line(g, Color(110, 53, 93, 111), 1, 7 + n * 18.f, 0, 0, 7 + n * 18.f);
         }
         line(g, tint(color(RGB(43, 68, 85), COLOR_WINDOWTEXT)), 1, left, 0, left, 512);
-        fill(g, tint(color(cyan, COLOR_HIGHLIGHT)), 29, 31, 30, 3);
-        fill(g, tint(color(RGB(245, 96, 100), COLOR_WINDOWTEXT)), 63, 31, 15, 3);
+        if (show_logo) {
+            const float w = float(title_logo.image->GetWidth()), h = float(title_logo.image->GetHeight());
+            const float fit = std::min(272.f / w, 145.f / h);
+            g.DrawImage(title_logo.image.get(), RectF((left - w * fit) / 2, 91 - h * fit / 2, w * fit, h * fit));
+        } else {
+            fill(g, tint(color(cyan, COLOR_HIGHLIGHT)), 29, 31, 30, 3);
+            fill(g, tint(color(RGB(245, 96, 100), COLOR_WINDOWTEXT)), 63, 31, 15, 3);
+        }
         frame(g);
         if (page == Page::Controls)
             input_devices(g);
@@ -336,17 +374,22 @@ void draw_surface(HDC dc) {
         line(g, tint(color(RGB(50, 77, 91), COLOR_WINDOWTEXT)), 1, 0, 512, canvas_w, 512);
         fill(g, tint(color(is_installed ? cyan : gold, COLOR_HIGHLIGHT)), 28, 535, 7, 7);
     }
-    print(dc, 29, 40, 260, 22, action_font, L"MEGA MAN X", cyan);
-    print(dc, 25, 66, 291, 53, title_font, L"COMMAND", white);
-    print(dc, 25, 108, 291, 53, title_font, L"MISSION", white);
-    print(dc, 30, 169, 264, 19, mono_font, L"RECOMP   /   v" MMXCM_VERSION_W, secondary);
+    if (show_logo)
+        text(dc, place(28, 169, 265, 19), mono_font, L"WINDOWS x64   /   v" MMXCM_VERSION_W, secondary,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    else {
+        print(dc, 29, 40, 260, 22, action_font, L"MEGA MAN X", cyan);
+        print(dc, 25, 66, 291, 53, title_font, L"COMMAND", white);
+        print(dc, 25, 108, 291, 53, title_font, L"MISSION", white);
+        print(dc, 30, 169, 264, 19, mono_font, L"RECOMP   /   v" MMXCM_VERSION_W, secondary);
+    }
     if (page == Page::Home) {
-        print(dc, 372, 36, 300, 25, mono_font, L"GXRP08   /   GAMECUBE", cyan);
+        print(dc, 375, backdrop.image && !high_contrast ? 381 : 36, 300, 25, mono_font, L"GXRP08   /   GAMECUBE", cyan);
         print(dc, 374, 407, 577, 38, heading_font, is_current ? L"Ready to play" : is_installed ? L"Game update" : L"European disc setup",
               white);
         print(dc, 375, 450, 574, 23, body_font,
               is_installed ? (portable_mode ? L"Portable installation" : L"Standard installation")
-                           : L"RVZ, ISO or GCM  ·  English, French and German",
+                           : L"RVZ, ISO, GCM or GCZ  ·  English, French and German",
               secondary);
     } else {
         print(dc, 374, 49, 554, 45, heading_font, name_of(page), white);
@@ -398,6 +441,8 @@ void initialize(HWND window) {
     GdiplusStartupInput setup;
     if (GdiplusStartup(&graphics_token, &setup, nullptr) != Ok)
         throw std::runtime_error("Windows graphics initialization failed.");
+    backdrop.load(204);
+    title_logo.load(205);
     theme_changed();
 }
 void theme_changed() {
@@ -421,6 +466,8 @@ void theme_changed() {
     RedrawWindow(main_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 void destroy() {
+    title_logo.clear();
+    backdrop.clear();
     for (auto h : {body_font, action_font, title_font, heading_font, mono_font})
         if (h)
             DeleteObject(h);

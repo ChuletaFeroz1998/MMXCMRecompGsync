@@ -963,14 +963,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             return 0;
         }
         view::enable_dpi();
-        WNDCLASSW wc{};
+        WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = window_proc;
         wc.hInstance = instance;
-        wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+        auto window_icon = [&](int width, int height) {
+            return static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                                 GetSystemMetrics(width), GetSystemMetrics(height), LR_SHARED));
+        };
+        wc.hIcon = window_icon(SM_CXICON, SM_CYICON);
+        wc.hIconSm = window_icon(SM_CXSMICON, SM_CYSMICON);
         wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         wc.hbrBackground = nullptr;
         wc.lpszClassName = window_class.c_str();
-        if (!RegisterClassW(&wc)) return 1;
+        if (!RegisterClassExW(&wc)) return 1;
         const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         const RECT r = view::initial_bounds(style);
         auto h = CreateWindowW(wc.lpszClassName, L"Command Mission Recomp " MMXCM_VERSION_W, style, r.left, r.top,

@@ -128,6 +128,8 @@ python release/package.py --fetch-windows-tools
 
 The packager verifies the pinned tool downloads and writes the launcher and `SHA256SUMS` under `dist/`. Use the official Windows x64 CPython 3.14.8 distribution for reproducible release builds and the tests. Open the resulting EXE and supply your own European disc image to build the game.
 
+The default launcher uses the project's crystal artwork. To build a launcher with your own artwork, install Pillow 12.0.0 on the build machine and pass `--launcher-art <folder>` to the packager. Supply a square `icon.png` (256 px or larger), a 16:9 `backdrop.jpg`, and a transparent `title-logo.png`. The packager embeds them in the EXE.
+
 ## Contributing
 
 Report the launcher version, install mode, Windows version, GPU and driver, disc language, chapter or menu, and steps to reproduce the issue. For a rights concern, identify the affected path or release. Keep retail files, generated game code, disc exports, saves, captures and keys private. Remove personal paths and game dialogue from error excerpts.

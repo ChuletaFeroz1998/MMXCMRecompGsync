@@ -46,8 +46,7 @@ def rgba(size):
     return bytes(result)
 
 
-def icon_image(size):
-    pixels = rgba(size)
+def icon_image(size, pixels):
     row_size = size * 4
     xor = bytearray()
     mask = bytearray()
@@ -64,9 +63,9 @@ def icon_image(size):
     return struct.pack('<IiiHHIIiiII', 40, size, 2*size, 1, 32, 0, len(xor), 0, 0, 0, 0) + xor + mask
 
 
-def windows_icon():
+def windows_icon(render=rgba):
     """Return the .ico file and the expected PE resources in directory order."""
-    images = {size: icon_image(size) for size in (16, 24, 32, 48, 64, 128, 256)}
+    images = {size: icon_image(size, render(size)) for size in (16, 24, 32, 48, 64, 128, 256)}
     header = bytearray(struct.pack('<HHH', 0, 1, len(images)))
     position = len(header) + 16 * len(images)
     for size, image in images.items():

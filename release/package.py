@@ -2,6 +2,7 @@
 """Build the standalone Windows launcher from reviewed source."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -165,7 +166,38 @@ def windows_resources(binary, resource_type=10):
     return result
 
 
-def windows_launcher(source, work, compiler, cache, build, version, feed, key):
+def launcher_art(directory):
+    if directory is None:
+        return launcher_icon.windows_icon(), {}
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError("--launcher-art requires Pillow 12.0.0 on the packaging machine") from exc
+
+    def read(name, fmt):
+        data = (directory / name).read_bytes()
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != fmt or image.width * image.height > 16_777_216 or getattr(image, "is_animated", False):
+                raise ValueError(f"Expected a single {fmt} image of at most 16 megapixels for {name}")
+            image.load()
+            return data, image.copy()
+
+    _, portrait = read("icon.png", "PNG")
+    backdrop_data, backdrop = read("backdrop.jpg", "JPEG")
+    logo_data, logo = read("title-logo.png", "PNG")
+    if portrait.width != portrait.height or portrait.width < 256:
+        raise ValueError("icon.png must be square and at least 256 pixels wide")
+    if backdrop.width * 9 != backdrop.height * 16:
+        raise ValueError("backdrop.jpg must have a 16:9 aspect ratio")
+    if logo.convert("RGBA").getchannel("A").getextrema() != (0, 255):
+        raise ValueError("title-logo.png must have both transparent and opaque pixels")
+    portrait = portrait.convert("RGBA")
+    icon = launcher_icon.windows_icon(
+        lambda size: portrait.resize((size, size), Image.Resampling.LANCZOS).tobytes())
+    return icon, {204: ("backdrop.jpg", backdrop_data), 205: ("title-logo.png", logo_data)}
+
+
+def windows_launcher(source, work, compiler, cache, build, version, feed, key, artwork=None):
     cc = compiler or shutil.which("x86_64-w64-mingw32-clang++")
     if not cc:
         raise ValueError("Supply --windows-cxx with the x64 LLVM-MinGW compiler")
@@ -188,10 +220,14 @@ def windows_launcher(source, work, compiler, cache, build, version, feed, key):
     (work / "location.ps1").write_bytes(source["release/install_windows.ps1"])
     channel = dict(build=build, version=version, feed=feed, public_key=key)
     (work / "update.json").write_bytes(json.dumps(channel, sort_keys=True).encode("ascii"))
-    icon_file, icon_images = launcher_icon.windows_icon()
+    (icon_file, icon_images), images = artwork if artwork is not None else launcher_art(None)
     (work / "launcher.ico").write_bytes(icon_file)
+    for name, data in images.values():
+        (work / name).write_bytes(data)
     (work / "bundle.rc").write_text('1 ICON "launcher.ico"\n201 RCDATA "support.zip"\n'
-                                    '202 RCDATA "location.ps1"\n203 RCDATA "update.json"\n', encoding="ascii")
+                                    '202 RCDATA "location.ps1"\n203 RCDATA "update.json"\n' +
+                                    ''.join(f'{rid} RCDATA "{name}"\n' for rid, (name, _) in images.items()),
+                                    encoding="ascii")
     cc = Path(cc)
     windres = cc.with_name(cc.name.replace("clang++", "windres"))
     if windres == cc or not windres.is_file():
@@ -208,13 +244,14 @@ def windows_launcher(source, work, compiler, cache, build, version, feed, key):
                     "-I.", "LauncherWin.cpp", "LauncherView.cpp", "WindowsUpdates.cpp", "WindowsBundle.cpp", "bundle.o",
                     "-Wl,--delayload=WinSparkle.dll", "WinSparkle.lib", "-ldelayimp", "-o", filename,
                     "-lcomdlg32", "-lshell32", "-lgdi32", "-lgdiplus", "-lcomctl32", "-ldwmapi", "-luxtheme",
-                    "-lopengl32", "-luser32", "-ladvapi32", "-lole32"],
+                    "-lopengl32", "-luser32", "-ladvapi32", "-lole32", "-lshlwapi"],
                    cwd=work, check=True)
     binary = (work / filename).read_bytes()
     if sorted(windows_resources(binary, 3).values()) != sorted(icon_images.values()):
-        raise ValueError("Windows launcher icon differs from its source geometry")
+        raise ValueError("Linked Windows icon differs from the supplied artwork")
     if windows_resources(binary) != {201: support.read_bytes(), 202: source["release/install_windows.ps1"],
-                                     203: (work / "update.json").read_bytes()}:
+                                     203: (work / "update.json").read_bytes(),
+                                     **{rid: data for rid, (_, data) in images.items()}}:
         raise ValueError("Linked Windows resources differ from the reviewed inputs")
     return binary
 
@@ -261,6 +298,8 @@ def main():
     parser.add_argument("--fetch-windows-tools", action="store_true",
                         help="obtain the pinned Windows-hosted LLVM-MinGW and WinSparkle before packaging")
     parser.add_argument("--update-tools", type=Path, default=update_tools.cache_dir())
+    parser.add_argument("--launcher-art", type=Path,
+                        help="embed icon.png, backdrop.jpg and title-logo.png from this directory")
     parser.add_argument("--feed-url", help="override the GitHub Releases feed for a separate test channel")
     parser.add_argument("--public-key", default="", help="base64 Ed25519 public update key")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
@@ -279,6 +318,10 @@ def main():
     if (profile["start"]["program"] != [WINDOWS_EXE] or profile["prepare"]["program"] != [WINDOWS_EXE]
             or region + "ready" not in profile["prepare"]["done"]):
         raise ValueError("Update the RecompLauncher program or preparation paths for this runtime.")
+    artwork = launcher_art(args.launcher_art) if args.launcher_art else None
+    if artwork:
+        (ico, _), images = artwork
+        version += "-art-" + sha(ico + b"".join(data for _, data in images.values()))[:12]
     if args.check:
         print(f"Verified {len(source)} public source files ({version})")
         return
@@ -297,7 +340,8 @@ def main():
         result.mkdir()
         # LLVM-MinGW selects the target from the invoked symlink name.
         compiler = args.windows_cxx.absolute() if args.windows_cxx else None
-        binary = windows_launcher(source, work, compiler, args.update_tools, build, display, args.feed_url, args.public_key)
+        binary = windows_launcher(source, work, compiler, args.update_tools, build, display, args.feed_url,
+                                  args.public_key, artwork)
         (result / WINDOWS_EXE).write_bytes(binary)
         catalog_zip = f"Command-Mission-Recomp-v{display}-Windows-x64.zip"
         write_archive(result / catalog_zip, "", {WINDOWS_EXE: binary, "recomplauncher.json": source["recomplauncher.json"]})
