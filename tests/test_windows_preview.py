@@ -21,7 +21,7 @@ class WindowsPreview(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows installer and Start menu shortcut")
     def test_standard_and_portable_installation_folders(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()   # a temporary folder can arrive in its 8.3 short form; setup returns full names
             archive = root / "player.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr("Command Mission Recomp/Command Mission Recomp.exe", "player fixture")
@@ -34,7 +34,7 @@ class WindowsPreview(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell setup worker")
     def test_private_python_rejects_a_bad_offline_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             name = "python-3.14.8-embed-amd64.zip"
             (root / name).write_bytes(b"synthetic invalid download")
             worker = ROOT / "scripts/prepare_windows.ps1"
@@ -50,7 +50,7 @@ class WindowsPreview(unittest.TestCase):
 
     def test_pinned_tool_retries_after_bad_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             offline, cache = root / "offline", root / "cache"
             offline.mkdir()
             cache.mkdir()
@@ -96,7 +96,7 @@ class WindowsPreview(unittest.TestCase):
 
     def test_extracted_tree_digest_uses_case_sensitive_path_components(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             ordered = ["B/z", "B.txt", "a/x"]
             digest = hashlib.sha256()
             for name in ordered:
