@@ -12,6 +12,7 @@ namespace {
 // subwin_config_menu; the title parent, in particular, handles B itself.
 constexpr uint32_t menu_pad = 0x80478580, menu_language = 0x804a3934;
 constexpr uint16_t up = 8, down = 4, left = 1, right = 2, accept = 0x100, back = 0x200;
+constexpr uint16_t previous_tab = 0x40, next_tab = 0x20;      // L and R
 PPCFunc title_original, title_options_original, camp_original, options_original;
 PPCFunc movie_original, camera_original, battle_camera_original, si_response_original;
 PPCFunc mode_question_original, archive_sync, end_task;
@@ -48,39 +49,53 @@ bool edit_page(GraphicsMenu& menu, bool& applied, uint16_t pressed, uint16_t rep
     const auto status = video_graphics_status();
     menu.result = applied ? status.result : GraphicsResult::Ready;
     if (applied && status.result == GraphicsResult::LowerSamples) menu.draft.samples = status.active.samples;
+    const auto rows = graphics_tab_rows(menu);
+    const int count = static_cast<int>(rows.size());
+    const GraphicsRow row = rows[menu.row];
     if (pressed & back) {
         return false;
+    } else if (pressed & (previous_tab | next_tab)) {
+        const int tabs = graphics_tab_count(menu);
+        menu.tab = (menu.tab + tabs + ((pressed & next_tab) ? 1 : -1)) % tabs;
+        menu.row = 0;
     } else if (repeating & (up | down)) {
-        menu.row = (menu.row + graphics_menu_rows + ((repeating & up) ? -1 : 1)) % graphics_menu_rows;
-    } else if (repeating & (left | right)) {
+        menu.row = (menu.row + count + ((repeating & up) ? -1 : 1)) % count;
+    } else if ((repeating & (left | right)) && row != GraphicsRow::Controls) {
         int step = (repeating & right) ? 1 : -1;
-        if (menu.row == 0) {
-            menu.draft.height = cycle(menu.draft.height, std::array{0, 480, 720, 1080, 1440, 2160}, step);
-            menu.draft.supersampling = 0;
+        auto& draft = menu.draft;
+        switch (row) {
+        case GraphicsRow::Resolution:
+            draft.height = cycle(draft.height, std::array{0, 480, 720, 1080, 1440, 2160}, step);
+            draft.supersampling = 0;
+            break;
+        case GraphicsRow::Msaa:
+            do { draft.samples = cycle(draft.samples, msaa_levels, step); }
+            while (!(status.sample_mask & (1u << draft.samples)));
+            break;
+        case GraphicsRow::Rate: draft.rate = cycle(draft.rate, std::array{0, 60, 120, 144, -1, -2}, step); break;
+        case GraphicsRow::Aspect: draft.widescreen = !draft.widescreen; break;
+        case GraphicsRow::VSync: draft.vsync = !draft.vsync; break;
+        case GraphicsRow::ShowFps: draft.show_fps = !draft.show_fps; break;
+        case GraphicsRow::Anisotropy:
+            do { draft.anisotropy = cycle(draft.anisotropy, anisotropy_levels, step); }
+            while (draft.anisotropy > status.max_anisotropy);
+            break;
+        case GraphicsRow::Scale: draft.supersampling = cycle(draft.supersampling, render_percentages, step); break;
+        case GraphicsRow::Filter: draft.linear_downsample = !draft.linear_downsample; break;
+        case GraphicsRow::FrameTimes: draft.show_frame_times = !draft.show_frame_times; break;
+        case GraphicsRow::Hdr: draft.hdr = !draft.hdr; break;
+        case GraphicsRow::PaperWhite: draft.paper_white = cycle(draft.paper_white, paper_white_levels, step); break;
+        case GraphicsRow::Peak: draft.peak_nits = cycle(draft.peak_nits, peak_levels, step); break;
+        case GraphicsRow::Difficulty: menu.difficulty = cycle(menu.difficulty, std::array{0, 1, 2}, step); break;
+        case GraphicsRow::Controls: break;
         }
-        if (menu.row == 1) {
-            do { menu.draft.samples = cycle(menu.draft.samples, msaa_levels, step); }
-            while (!(status.sample_mask & (1u << menu.draft.samples)));
-        }
-        if (menu.row == 2)
-            menu.draft.rate = cycle(menu.draft.rate, std::array{0, 60, 120, 144, -1, -2}, step);
-        if (menu.row == 3) menu.draft.widescreen = !menu.draft.widescreen;
-        if (menu.row == 4) menu.draft.vsync = !menu.draft.vsync;
-        if (menu.row == 5) menu.draft.show_fps = !menu.draft.show_fps;
-        if (menu.row == 6) {
-            do { menu.draft.anisotropy = cycle(menu.draft.anisotropy, anisotropy_levels, step); }
-            while (menu.draft.anisotropy > status.max_anisotropy);
-        }
-        if (menu.row == 7) menu.draft.supersampling = cycle(menu.draft.supersampling, render_percentages, step);
-        if (menu.row == 8) menu.draft.linear_downsample = !menu.draft.linear_downsample;
-        if (menu.row == 9) menu.draft.show_frame_times = !menu.draft.show_frame_times;
-        if (menu.row == 10) menu.draft.hdr = !menu.draft.hdr;
-        if (menu.row == 11) menu.draft.paper_white = cycle(menu.draft.paper_white, paper_white_levels, step);
-        if (menu.row == 12) menu.draft.peak_nits = cycle(menu.draft.peak_nits, peak_levels, step);
         applied = false;
         menu.result = GraphicsResult::Ready;
+    } else if ((pressed & accept) && row == GraphicsRow::Controls) {
+        video_edit_controls();
     } else if ((pressed & accept) && status.result != GraphicsResult::Applying) {
         video_apply_graphics(menu.draft);
+        if (menu.host && menu.difficulty != campaign_difficulty()) choose_campaign_difficulty(menu.difficulty);
         applied = true;
         menu.result = GraphicsResult::Applying;
     }
@@ -89,9 +104,9 @@ bool edit_page(GraphicsMenu& menu, bool& applied, uint16_t pressed, uint16_t rep
 
 void trace_page(const char* name, const GraphicsMenu& menu) {
     if (std::getenv("WIIKIT_GRAPHICS_TRACE"))
-        rt_log("%s: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d",
+        rt_log("%s: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d tab=%d difficulty=%d",
                name, int(menu.page), menu.language, menu.row, menu.draft.height, menu.draft.samples, menu.draft.rate, int(menu.result),
-               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps);
+               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps, menu.tab, menu.difficulty);
 }
 
 bool open_host_page() {
@@ -104,6 +119,8 @@ bool open_host_page() {
     host_menu.page = GraphicsPage::Graphics;
     host_menu.language = std::min(ld32(menu_language), 2u);
     host_menu.draft = status.active;
+    host_menu.host = true;
+    host_menu.difficulty = campaign_difficulty();
     host_applied = false;
     host_shown = true;
     trace_page("settings-page", host_menu);
@@ -112,7 +129,8 @@ bool open_host_page() {
 
 bool host_page_input(uint16_t pressed, uint16_t repeating) {
     static constexpr uint16_t map[][2] = {{SETTINGS_UP, up}, {SETTINGS_DOWN, down}, {SETTINGS_LEFT, left},
-                                          {SETTINGS_RIGHT, right}, {SETTINGS_ACCEPT, accept}, {SETTINGS_BACK, back}};
+                                          {SETTINGS_RIGHT, right}, {SETTINGS_ACCEPT, accept}, {SETTINGS_BACK, back},
+                                          {SETTINGS_PREVIOUS, previous_tab}, {SETTINGS_NEXT, next_tab}};
     uint16_t new_presses = 0, repeats = 0;
     for (const auto& m : map) {
         if (pressed & m[0]) new_presses |= m[1];
@@ -145,7 +163,7 @@ void options(PPCContext& c) {
                 menu.page = GraphicsPage::Options;
             } else if (pressed & accept) {
                 menu.page = GraphicsPage::Graphics;
-                menu.row = 0;
+                menu.row = menu.tab = 0;
                 menu.draft = video_graphics_status().active;
                 menu.result = GraphicsResult::Ready;
                 applied = false;

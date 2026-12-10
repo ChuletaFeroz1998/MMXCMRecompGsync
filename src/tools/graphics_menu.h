@@ -1,20 +1,25 @@
 #pragma once
 #include "video.h"
+#include <span>
 #include <string>
 
 enum class GraphicsPage { Hidden, Options, Selected, Graphics, NewGameDifficulty };
-#ifdef _WIN32
-inline constexpr int graphics_menu_rows = 13;
-#else
-inline constexpr int graphics_menu_rows = 10;
-#endif
+enum class GraphicsRow {
+    Resolution, Scale, Filter, Aspect, VSync, Msaa, Anisotropy, Rate, ShowFps, FrameTimes,
+    Hdr, PaperWhite, Peak, Difficulty, Controls
+};
 struct GraphicsMenu {
     GraphicsPage page = GraphicsPage::Hidden;
     int language = 0, row = 0;
+    int tab = 0;                 // the page's rows by category; the shoulder buttons change it
     GraphicsSettings draft;
     GraphicsResult result = GraphicsResult::Ready;
+    int difficulty = 0;          // the Game tab's draft
+    bool host = false;           // over the paused game (F1): the Game tab is there too
     bool operator==(const GraphicsMenu&) const = default;
 };
+int graphics_tab_count(const GraphicsMenu& menu);
+std::span<const GraphicsRow> graphics_tab_rows(const GraphicsMenu& menu);
 GraphicsMenu graphics_menu_snapshot();
 bool paint_graphics_menu(int width, int height, std::vector<uint8_t>& pixels);
 void install_graphics_menu();

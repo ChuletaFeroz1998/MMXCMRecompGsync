@@ -71,7 +71,7 @@ With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`
 
 ## Graphics
 
-Press **F1** during play to open the graphics settings over the paused game, or choose **Esc → Graphics**. The same page is under **Options → Graphics…** at the title screen and in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply and **B** to go back.
+Press **F1** during play to open the settings over the paused game, or choose **Esc → Graphics**. The page has the tabs **Display**, **Quality**, **Frame rate**, **HDR** and **Game**; your GameCube **L** and **R** bindings (the controller's shoulder buttons) move between them. Press your **A** binding to apply and **B** to go back. The **Game** tab changes the current campaign's difficulty and opens the bindings editor. The graphics tabs are also under **Options → Graphics…** at the title screen and in Camp.
 
 The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per second and plays at the same speed as in the disc’s 50 Hz mode.
 
@@ -91,15 +91,15 @@ The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per se
 | GameCube B / back | Backspace | South face button by default |
 | Start | Tab | Start or Options |
 
-During play, **Esc** pauses the game and offers Resume, Quit, Controls, Graphics and Difficulty. **F1** opens the graphics settings, and **F11** or **Alt+Enter** switches fullscreen.
+During play, **Esc** pauses the game and offers Resume, Quit, Controls, Graphics and Difficulty. **F1** opens the settings, and **F11** or **Alt+Enter** switches fullscreen.
 
-Choose **Controls → Edit bindings…** in the launcher after setup, or **Esc → Controls** during play. Select **Keyboard and mouse** or **Controller**, choose a GameCube control, click **Bind** and press the input you want. For a stick direction, move the stick that way. **Add** keeps an alternate binding, **Clear** removes the row’s bindings, and **Save** applies your changes.
+Choose **Controls → Edit bindings…** in the launcher after setup, or **Esc → Controls** or the settings page's **Game** tab during play. Select **Keyboard and mouse** or **Controller**, choose a GameCube control, click **Bind** and press the input you want. For a stick direction, move the stick that way. **Add** keeps an alternate binding, **Clear** removes the row’s bindings, and **Save** applies your changes.
 
 In **Auto**, battle and menu prompts follow the last device used. You can also select Keyboard, PlayStation or Xbox prompts, adjust the radial stick dead zone, and invert the horizontal camera.
 
 ## Difficulty
 
-Choose a mode after **New Game**. Press **A** to start or **B** to return. **Esc → Difficulty** changes the current campaign, and terminal saves remember the choice. Older saves load at Original.
+Choose a mode after **New Game**. Press **A** to start or **B** to return. **Esc → Difficulty** or the settings page's **Game** tab changes the current campaign, and terminal saves remember the choice. Older saves load at Original.
 
 | Mode | Enemy damage | Enemy speed | Weapon Energy gain |
 | --- | --- | --- | --- |

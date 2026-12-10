@@ -1,6 +1,8 @@
 #include "graphics_menu.h"
 #include <algorithm>
+#include <cstring>
 #include <optional>
+#include <vector>
 
 namespace {
 struct Labels {
@@ -44,7 +46,42 @@ const Labels strings[] = {
      "Bildformat", "VSync", "FPS-Anzeige", "Ein", "Anisotrope Filterung",
      "Renderskalierung", "Auflösungsvorgabe", "Verkleinerung", "Flächenmittel", "Bilinear", "Intern", "Ausgabe", "Framezeit-Diagramm"}
 };
+// The page's tabs. HDR output and the bindings editor exist on Windows; the Game tab only over the
+// paused game, where a change needs no trip through the game's own menus.
+constexpr const char* tab_names[][5] = {
+    {"Display", "Quality", "Frame rate", "HDR", "Game"},
+    {"Affichage", "Qualité", "Cadence", "HDR", "Jeu"},
+    {"Anzeige", "Qualität", "Bildrate", "HDR", "Spiel"}
+};
+struct GameLabels { const char *difficulty, *controls, *edit, *open, *note; };
+constexpr GameLabels game_labels[] = {
+    {"Difficulty", "Controls", "Edit bindings…", "Open", "The next terminal save will store your choice."},
+    {"Difficulté", "Commandes", "Modifier les touches…", "Ouvrir", "La prochaine sauvegarde au terminal conservera ce choix."},
+    {"Schwierigkeit", "Steuerung", "Belegung ändern…", "Öffnen", "Der nächste Terminal-Speicherstand übernimmt die Auswahl."}
+};
+using enum GraphicsRow;
+constexpr GraphicsRow display_rows[] = {Resolution, Scale, Filter, Aspect, VSync};
+constexpr GraphicsRow quality_rows[] = {Msaa, Anisotropy};
+constexpr GraphicsRow rate_rows[] = {Rate, ShowFps, FrameTimes};
+#ifdef _WIN32
+constexpr GraphicsRow hdr_rows[] = {Hdr, PaperWhite, Peak};
+constexpr GraphicsRow game_rows[] = {Difficulty, Controls};
+#else
+constexpr GraphicsRow game_rows[] = {Difficulty};
+#endif
+struct Tab { int name; std::span<const GraphicsRow> rows; };
+std::vector<Tab> tabs_of(const GraphicsMenu& menu) {
+    std::vector<Tab> tabs = {{0, display_rows}, {1, quality_rows}, {2, rate_rows}};
+#ifdef _WIN32
+    tabs.push_back({3, hdr_rows});
+#endif
+    if (menu.host) tabs.push_back({4, game_rows});
+    return tabs;
 }
+}
+
+int graphics_tab_count(const GraphicsMenu& menu) { return static_cast<int>(tabs_of(menu).size()); }
+std::span<const GraphicsRow> graphics_tab_rows(const GraphicsMenu& menu) { return tabs_of(menu)[menu.tab].rows; }
 
 void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
     auto row = [&](int y, bool selected) {
@@ -71,32 +108,80 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
     } else if (menu.page == GraphicsPage::Graphics) {
         canvas.fill(0, 0, 480, 360, 0x121c32);
         canvas.fill(0, 0, 480, 42, 0x202c40);
-        canvas.label(t.title, 21, 7, 438, 20);
+        const auto& prompts = controls::prompt_labels();
+        const auto tabs = tabs_of(menu);
+        // Each tab is as wide as its name needs: the strip's 340 units are shared by length.
+        const int count = static_cast<int>(tabs.size());
+        const auto weight = [&](int i) { return static_cast<int>(std::strlen(tab_names[menu.language][tabs[i].name])) + 3; };
+        int total = 0;
+        for (int i = 0; i < count; ++i) total += weight(i);
+        canvas.label(prompts[controls::L], 6, 13, 60, 11);
+        canvas.label(prompts[controls::R], 414, 13, 60, 11, true);
+        for (int i = 0, before = 0; i < count; before += weight(i++)) {
+            const int x = 70 + 340 * before / total, width = 340 * weight(i) / total;
+            if (i == menu.tab) {
+                canvas.fill(x, 7, width - 4, 30, 0x344e40);
+                canvas.fill(x, 34, width - 4, 3, 0xcbff98);
+            }
+            canvas.label(tab_names[menu.language][tabs[i].name], x + 6, 12, width - 12, 12);
+        }
         static constexpr const char* hdr_names[][3] = {{"HDR output","Paper white","Peak brightness"},{"Sortie HDR","Blanc de référence","Luminosité maximale"},{"HDR-Ausgabe","Referenzweiß","Spitzenhelligkeit"}};
         const auto& hdr=hdr_names[menu.language];
-        const char* names[] = {t.resolution, t.aa, t.rate, t.aspect, t.vsync, t.fps, t.anisotropy, t.scale, t.filter, t.frame_times,hdr[0],hdr[1],hdr[2]};
+        const auto& game = game_labels[menu.language];
         const auto s = menu.draft;
-        std::string values[] = {
-            s.supersampling ? t.scale : s.height == 0 ? t.display : s.height == 480 ? t.original :
-                s.height == 2160 ? "2160p (4K)" : std::to_string(s.height) + "p",
-            s.samples ? std::to_string(s.samples) + "× MSAA" : t.off,
-            s.rate == 0 ? t.original : s.rate == -1 ? t.display : s.rate == -2 ? t.unlocked :
-                std::to_string(s.rate) + " fps",
-            s.widescreen ? "16:9" : "4:3", s.vsync ? t.on : t.off, s.show_fps ? t.on : t.off,
-            s.anisotropy > 1 ? std::to_string(s.anisotropy) + "×" : t.off,
-            s.supersampling ? std::to_string(s.supersampling) + "%" : t.preset,
-            s.linear_downsample ? t.linear : t.area, s.show_frame_times ? t.on : t.off,
-            s.hdr ? (video_hdr_active() ? "Auto (HDR)" : "Auto (SDR)") : t.off,
-            std::to_string(s.paper_white)+" cd/m²", s.peak_nits ? std::to_string(s.peak_nits)+" cd/m²" : t.display
+        const auto name = [&](GraphicsRow r) -> std::string {
+            switch (r) {
+            case GraphicsRow::Resolution: return t.resolution;
+            case GraphicsRow::Scale: return t.scale;
+            case GraphicsRow::Filter: return t.filter;
+            case GraphicsRow::Aspect: return t.aspect;
+            case GraphicsRow::VSync: return t.vsync;
+            case GraphicsRow::Msaa: return t.aa;
+            case GraphicsRow::Anisotropy: return t.anisotropy;
+            case GraphicsRow::Rate: return t.rate;
+            case GraphicsRow::ShowFps: return t.fps;
+            case GraphicsRow::FrameTimes: return t.frame_times;
+            case GraphicsRow::Hdr: return hdr[0];
+            case GraphicsRow::PaperWhite: return hdr[1];
+            case GraphicsRow::Peak: return hdr[2];
+            case GraphicsRow::Difficulty: return game.difficulty;
+            case GraphicsRow::Controls: return game.controls;
+            }
+            return {};
         };
-        constexpr int visible = 7;
-        const int first = std::min(std::max(0, menu.row - visible + 1), graphics_menu_rows - visible);
-        for (int i = first; i < first + visible; ++i) {
-            const int y = 47 + 31 * (i - first);
-            row(y, i == menu.row);
-            canvas.label(names[i], 32, y + 1, 222, 16);
-            canvas.label(i == menu.row ? "‹   " + values[i] + "   ›" : values[i],
-                  250, y + 1, 190, 16, true);
+        const auto value = [&](GraphicsRow r) -> std::string {
+            switch (r) {
+            case GraphicsRow::Resolution:
+                return s.supersampling ? t.scale : s.height == 0 ? t.display : s.height == 480 ? t.original :
+                       s.height == 2160 ? "2160p (4K)" : std::to_string(s.height) + "p";
+            case GraphicsRow::Scale: return s.supersampling ? std::to_string(s.supersampling) + "%" : t.preset;
+            case GraphicsRow::Filter: return s.linear_downsample ? t.linear : t.area;
+            case GraphicsRow::Aspect: return s.widescreen ? "16:9" : "4:3";
+            case GraphicsRow::VSync: return s.vsync ? t.on : t.off;
+            case GraphicsRow::Msaa: return s.samples ? std::to_string(s.samples) + "× MSAA" : t.off;
+            case GraphicsRow::Anisotropy: return s.anisotropy > 1 ? std::to_string(s.anisotropy) + "×" : t.off;
+            case GraphicsRow::Rate:
+                return s.rate == 0 ? t.original : s.rate == -1 ? t.display : s.rate == -2 ? t.unlocked :
+                       std::to_string(s.rate) + " fps";
+            case GraphicsRow::ShowFps: return s.show_fps ? t.on : t.off;
+            case GraphicsRow::FrameTimes: return s.show_frame_times ? t.on : t.off;
+            case GraphicsRow::Hdr: return s.hdr ? (video_hdr_active() ? "Auto (HDR)" : "Auto (SDR)") : t.off;
+            case GraphicsRow::PaperWhite: return std::to_string(s.paper_white) + " cd/m²";
+            case GraphicsRow::Peak: return s.peak_nits ? std::to_string(s.peak_nits) + " cd/m²" : t.display;
+            case GraphicsRow::Difficulty: return difficulty_labels[menu.language].modes[menu.difficulty];
+            case GraphicsRow::Controls: return game.edit;
+            }
+            return {};
+        };
+        const auto rows = tabs[menu.tab].rows;
+        const GraphicsRow current = rows[menu.row];
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            const int y = 47 + 31 * i;
+            const bool selected = i == menu.row;
+            row(y, selected);
+            canvas.label(name(rows[i]), 32, y + 1, 222, 16);
+            canvas.label(rows[i] == GraphicsRow::Controls ? value(rows[i]) + "   ›" :
+                         selected ? "‹   " + value(rows[i]) + "   ›" : value(rows[i]), 250, y + 1, 190, 16, true);
         }
         const char* result = nullptr;
         switch (menu.result) {
@@ -111,13 +196,16 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
         case GraphicsResult::SaveFailed: result = t.save_failed; break;
         case GraphicsResult::Ready: break;
         }
-        const auto dims = video_picture_size(s);
-        auto size = [](int w, int h) { return std::to_string(w) + "×" + std::to_string(h); };
-        canvas.label(std::string(t.internal) + " " + size(dims.internal_w, dims.internal_h) + "     " +
-                     t.output + " " + size(dims.output_w, dims.output_h), 24, 269, 436, 14);
+        if (tabs[menu.tab].name == 4) {
+            if (current == GraphicsRow::Difficulty) canvas.label(game.note, 24, 269, 436, 14);
+        } else {
+            const auto dims = video_picture_size(s);
+            auto size = [](int w, int h) { return std::to_string(w) + "×" + std::to_string(h); };
+            canvas.label(std::string(t.internal) + " " + size(dims.internal_w, dims.internal_h) + "     " +
+                         t.output + " " + size(dims.output_w, dims.output_h), 24, 269, 436, 14);
+        }
         if (result) canvas.label(result, 25, 295, 415, 14);
-        const auto& prompts = controls::prompt_labels();
-        canvas.label(prompts[controls::A] + "  " + t.apply + "     " +
+        canvas.label(prompts[controls::A] + "  " + (current == GraphicsRow::Controls ? game.open : t.apply) + "     " +
                      prompts[controls::B] + "  " + t.back, 20, 324, 438, 15, true);
     } else {
         bool selected = menu.page == GraphicsPage::Selected;

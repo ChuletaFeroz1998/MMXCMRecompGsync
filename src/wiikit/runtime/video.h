@@ -126,12 +126,18 @@ void video_apply_graphics(GraphicsSettings settings);
 // Esc or the page itself close it. The game paints it with its overlay. open: called on the
 // window's thread; false while the game shows the page itself. input: the page's presses, new
 // ones and those that repeat while held; false once the page has closed.
-enum : uint16_t { SETTINGS_UP = 1, SETTINGS_DOWN = 2, SETTINGS_LEFT = 4, SETTINGS_RIGHT = 8, SETTINGS_ACCEPT = 16, SETTINGS_BACK = 32 };
+// SETTINGS_PREVIOUS and SETTINGS_NEXT are the shoulder buttons: the page's tabs.
+enum : uint16_t {
+    SETTINGS_UP = 1, SETTINGS_DOWN = 2, SETTINGS_LEFT = 4, SETTINGS_RIGHT = 8, SETTINGS_ACCEPT = 16, SETTINGS_BACK = 32,
+    SETTINGS_PREVIOUS = 64, SETTINGS_NEXT = 128
+};
 struct SettingsPage {
     bool (*open)() = nullptr;
     bool (*input)(uint16_t pressed, uint16_t repeating) = nullptr;
 };
 void video_install_settings_page(SettingsPage page);
+// The bindings editor, as the pause box opens it. For the settings page's input, on the window's thread.
+void video_edit_controls();
 enum { INPUT_MODE_AUTO, INPUT_MODE_PAD, INPUT_MODE_KEYBOARD };
 void video_configure(const VideoOptions& o);
 // The host's input as a Wii Remote (read by wpad.cpp): WPAD core button

@@ -68,6 +68,8 @@ void energy(PPCContext& c) {
 void set_new_game_difficulty(int mode) {
     new_game.store(mode, std::memory_order_relaxed);
 }
+int campaign_difficulty() { return active.load(std::memory_order_relaxed); }
+void choose_campaign_difficulty(int mode) { choose(mode); }
 void install_difficulty() {
     if (std::memcmp(host(0x80000000),"GXRP08",6)) return;
     const int pref=video_install_difficulty("Mega Man X Command Mission",[]{return active.load(std::memory_order_relaxed);},choose);

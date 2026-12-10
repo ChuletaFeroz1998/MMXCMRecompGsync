@@ -2925,6 +2925,15 @@ void open_settings() {
     settings_fresh = true;
     pad_withheld = true;
 }
+void video_edit_controls() {
+#ifdef _WIN32
+    if (settings_state != Settings::Open) return;
+    const std::string path = opt.keys.empty() ? "keys.txt" : opt.keys;
+    if (controls::edit(std::u8string(path.begin(), path.end()), win)) load_keys(path);
+    settings_fresh = true;       // the keys that closed the editor are not the page's
+    redraw_window = true;
+#endif
+}
 void close_settings() {
     settings_state = Settings::Closed;
     // The frames the game queued before it stopped are drawn in full. The pad stays withheld
@@ -3218,6 +3227,8 @@ void video_run(const char* title) {
             if ((s.buttons & CL_RIGHT) || s.lx > .5f) bits |= SETTINGS_RIGHT;
             if (s.buttons & CL_A) bits |= SETTINGS_ACCEPT;
             if (s.buttons & CL_B) bits |= SETTINGS_BACK;
+            if (s.buttons & CL_L) bits |= SETTINGS_PREVIOUS;
+            if (s.buttons & CL_R) bits |= SETTINGS_NEXT;
             constexpr uint16_t directions = SETTINGS_UP | SETTINGS_DOWN | SETTINGS_LEFT | SETTINGS_RIGHT;
             const uint16_t pressed = bits & ~down;
             uint16_t repeating = pressed;
