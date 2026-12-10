@@ -18,7 +18,7 @@ struct GraphicsSettings {
     int paper_white = 200; // cd/m²
     int peak_nits = 0;     // 0 reads the display's peak
     int new_game_difficulty = 0;
-    bool sixty_hz = true;  // the disc's own 60 Hz video mode, entered as the game starts; false keeps its 50 Hz mode
+    bool sixty_hz = true;  // the disc's own 60 Hz video mode, entered as the game starts; false is the 50 Hz fallback, with no menu entry
     bool operator==(const GraphicsSettings&) const = default;
 };
 
@@ -63,19 +63,21 @@ inline GraphicsSettings read_graphics_settings(std::istream& input) {
         s.widescreen = wide;
         s.vsync = sync;
         s.show_fps = fps;
-        std::string key;
-        int value;
-        while (input >> key >> value) {
-            if (key == "anisotropy" && value == supported_anisotropy(value)) s.anisotropy = value;
-            if (key == "supersampling" && valid_percentage(value)) s.supersampling = value;
-            if (key == "linear_downsample" && (value == 0 || value == 1)) s.linear_downsample = value != 0;
-            if (key == "frame_times" && (value == 0 || value == 1)) s.show_frame_times = value != 0;
-            if (key == "hdr" && (value == 0 || value == 1)) s.hdr = value != 0;
-            if (key == "new_game_difficulty" && value >= 0 && value <= 2) s.new_game_difficulty = value;
-            if (key == "paper_white" && value >= 80 && value <= 400) s.paper_white = value;
-            if (key == "peak_nits" && (value == 0 || (value >= 400 && value <= 10000))) s.peak_nits = value;
-            if (key == "sixty_hz" && (value == 0 || value == 1)) s.sixty_hz = value != 0;
-        }
+    } else {
+        input.clear(); // A key a player adds by hand can follow the first three fields directly.
+    }
+    std::string key;
+    int value;
+    while (input >> key >> value) {
+        if (key == "anisotropy" && value == supported_anisotropy(value)) s.anisotropy = value;
+        if (key == "supersampling" && valid_percentage(value)) s.supersampling = value;
+        if (key == "linear_downsample" && (value == 0 || value == 1)) s.linear_downsample = value != 0;
+        if (key == "frame_times" && (value == 0 || value == 1)) s.show_frame_times = value != 0;
+        if (key == "hdr" && (value == 0 || value == 1)) s.hdr = value != 0;
+        if (key == "new_game_difficulty" && value >= 0 && value <= 2) s.new_game_difficulty = value;
+        if (key == "paper_white" && value >= 80 && value <= 400) s.paper_white = value;
+        if (key == "peak_nits" && (value == 0 || (value >= 400 && value <= 10000))) s.peak_nits = value;
+        if (key == "sixty_hz" && (value == 0 || value == 1)) s.sixty_hz = value != 0;
     }
     return s;
 }

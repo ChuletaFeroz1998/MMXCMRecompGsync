@@ -26,7 +26,7 @@ draw_movie__FP6cmd_st           # keep retail movie frames on the original clock
 set_camera__FP6MATRIXf          # discard old geometry when the field camera enters another room
 b_camera_reset__Fv              # snap to the next battle shot on an explicit camera reset
 SIGetResponse                   # preserve the main loop's controller sampling phase under GPU load
-eurgb60_check__FP7task_st       # the Video mode setting answers the 60 Hz question at boot
+eurgb60_check__FP7task_st       # the port answers the disc's 60 Hz question at boot
 @kill_task__FP7task_st          # ends the 60 Hz question as its own last step does
 battle_status_init__Fv
 set_save_data__FP9CARD_WORKP12MEMCARD_WORK

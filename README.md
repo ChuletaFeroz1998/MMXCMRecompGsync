@@ -54,6 +54,7 @@ Choose your language and press **Play**. The installed game can run offline. Sav
 - If setup says a folder’s path is too long, or that it could not find part of a path, move the game folder nearer the drive root, such as `C:\Games`, and set it up again.
 - If a save is missing, check the installation mode and memory-card location below.
 - If 3D scenes run at about half the frame rate of menus, the graphics card is falling behind. Choose a lower resolution or antialiasing level in **Options → Graphics…**.
+- If a scene misbehaves, the disc’s original 50 Hz mode may get you past it. Close the game and open `graphics.cfg` with Notepad. It is in your [player data folder](#saves-and-removal), or in `recompdata` for RecompLauncher. Add the line `sixty_hz 0` at the end and save. If the file is missing, apply a change in **Options → Graphics…** first. Delete the line to return to 60 Hz, and please report the scene.
 
 ### Updating
 
@@ -72,8 +73,9 @@ With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`
 
 Open **Options → Graphics…** at the title screen or in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply.
 
-- **Video mode** is the European disc’s own 60 Hz mode unless you choose its original 50 Hz mode. The game draws 60 frames per second at 60 Hz and 50 at 50 Hz, and plays at the same speed in both. A change takes effect the next time the game starts. At 50 Hz you can still hold **B** as the game starts to be asked, as on a console.
-- **Frame rate** adds interpolated frames to moving 3D scenes, up to the chosen rate. Menus, movies and other 2D screens stay at the video mode’s rate.
+The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per second and plays at the same speed as in the disc’s 50 Hz mode.
+
+- **Frame rate** adds interpolated frames to moving 3D scenes, up to the chosen rate. Menus, movies and other 2D screens stay at 60 frames per second.
 - **Render scale** offers 100%, 150% and 200% per dimension. The menu shows internal and output dimensions and lets you choose area averaging or bilinear downsampling.
 - **Antialiasing** offers up to 8× MSAA at supported resolutions. If the GPU cannot allocate the selected targets, the game uses a lower sample count. Anisotropic filtering reaches 16× on supported hardware.
 - **Frame-time graph** shows game-frame intervals in green and interpolated presentation intervals in amber. The FPS counter includes interpolated presentations.
@@ -95,7 +97,7 @@ In **Auto**, battle and menu prompts follow the last device used. You can also s
 
 ## Difficulty
 
-Choose a mode after **New Game**. Press **A** to start or **B** to return. The launcher's **Default difficulty** sets the initial highlight. **Esc → Difficulty** changes the current campaign, and terminal saves remember the choice. Older saves load at Original.
+Choose a mode after **New Game**. Press **A** to start or **B** to return. **Esc → Difficulty** changes the current campaign, and terminal saves remember the choice. Older saves load at Original.
 
 | Mode | Enemy damage | Enemy speed | Weapon Energy gain |
 | --- | --- | --- | --- |
@@ -120,7 +122,7 @@ name=Example Icons
 
 ## Known limitations
 
-Physical Windows testing covered setup, upgrades, the first battle and X’s Charge Shot. A complete Windows campaign playthrough, hands-on controller testing, moving between physical HDR and SDR monitors, and optional postgame completion remain open. The 60 Hz video mode has been checked from the title screen through the opening and the first battle; longer play in it remains open. If a scene misbehaves, set **Video mode** to **50 Hz**.
+Physical Windows testing covered setup, upgrades, the first battle and X’s Charge Shot. A complete Windows campaign playthrough, hands-on controller testing, moving between physical HDR and SDR monitors, and optional postgame completion remain open. The 60 Hz video mode has been checked from the title screen through the opening and the first battle; longer play in it remains open. If a scene misbehaves, the disc’s [original 50 Hz mode](#if-something-goes-wrong) remains available.
 
 ## Building from source
 

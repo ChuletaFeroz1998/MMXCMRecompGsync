@@ -4,16 +4,15 @@
 
 enum class GraphicsPage { Hidden, Options, Selected, Graphics, NewGameDifficulty };
 #ifdef _WIN32
-inline constexpr int graphics_menu_rows = 14;
+inline constexpr int graphics_menu_rows = 13;
 #else
-inline constexpr int graphics_menu_rows = 11;
+inline constexpr int graphics_menu_rows = 10;
 #endif
 struct GraphicsMenu {
     GraphicsPage page = GraphicsPage::Hidden;
     int language = 0, row = 0;
     GraphicsSettings draft;
     GraphicsResult result = GraphicsResult::Ready;
-    bool sixty_hz_now = false;   // the video mode the game is running in
     bool operator==(const GraphicsMenu&) const = default;
 };
 GraphicsMenu graphics_menu_snapshot();
