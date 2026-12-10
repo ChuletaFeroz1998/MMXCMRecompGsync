@@ -1,6 +1,6 @@
 # Command Mission Recomp v0.1.2 — 60 Hz video mode
 
-The European disc has its own 60 Hz mode, and the game can now start in it. Set **Video mode** to **60 Hz** in **Options → Graphics…**, on the launcher’s **Display** page or on the RecompLauncher game page, then start the game again. Menus, cutscenes and battles run at 60 frames per second and the game plays at the same speed as before. The disc’s 50 Hz mode stays the default.
+The game now starts in the European disc’s own 60 Hz mode. Menus, cutscenes and battles run at 60 frames per second and the game plays at the same speed as before. The disc’s original 50 Hz mode remains: set **Video mode** to **50 Hz** in **Options → Graphics…**, on the launcher’s **Display** page or on the RecompLauncher game page, then start the game again.
 
 - **Steadier frames:** a finished frame is shown in its own video field when the game runs ahead of the renderer.
 - **Laptops with two GPUs:** the game asks NVIDIA and AMD drivers for the faster one.

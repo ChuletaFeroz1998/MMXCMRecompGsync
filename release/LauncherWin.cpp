@@ -628,8 +628,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             item(frame_rate, -2, L"Unlocked");
             // The disc's own 60 Hz mode: the game enters it as it starts.
             video_mode = view::field(Page::Display, L"Video mode", 125, 267);
-            item(video_mode, 0, L"50 Hz (original)");
             item(video_mode, 1, L"60 Hz");
+            item(video_mode, 0, L"50 Hz (original)");
             widescreen = view::checkbox(Page::Display, L"Widescreen (16:9)", 114, 376, 334, 245);
             vsync = view::checkbox(Page::Display, L"VSync", 115, 657, 334, 260);
             show_fps = view::checkbox(Page::Display, L"Show FPS", 116, 376, 379, 245);
