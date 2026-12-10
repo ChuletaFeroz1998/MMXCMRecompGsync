@@ -1,12 +1,12 @@
 # Command Mission Recomp
 
 [![GitHub stars](https://img.shields.io/github/stars/desmou/MMXCMRecomp?style=flat)](https://github.com/desmou/MMXCMRecomp)
-[![Windows preview 0.1.2](https://img.shields.io/badge/Windows_preview-v0.1.2-blue)](https://github.com/desmou/MMXCMRecomp/releases/tag/v0.1.2)
+[![Windows preview 0.1.3](https://img.shields.io/badge/Windows_preview-v0.1.3-blue)](https://github.com/desmou/MMXCMRecomp/releases/tag/v0.1.3)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**Mega Man X: Command Mission** for GameCube runs natively on PC using a copy you build from your own disc. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMXCMRecomp/releases/download/v0.1.2/Command-Mission-Recomp-Windows-x64.exe) · [0.1.2 release notes](release/notes-0.1.2.md)
+**Mega Man X: Command Mission** for GameCube runs natively on PC using a copy you build from your own disc. Windows x64 is the only supported platform for this preview. [Download the Windows launcher](https://github.com/desmou/MMXCMRecomp/releases/download/v0.1.3/Command-Mission-Recomp-Windows-x64.exe) · [0.1.3 release notes](release/notes-0.1.3.md)
 
 > **European GameCube disc required.** Use revision zero, disc ID `GXRP08`, in RVZ, ISO, raw GCM or GCZ format. The disc includes English, French and German. The launcher opens RVZ directly.
 
