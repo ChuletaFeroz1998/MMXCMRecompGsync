@@ -1,4 +1,5 @@
-// Windows Advanced Color output. GL renders linear scRGB into an FP16 texture.
+// Windows flip-model output: Advanced Color (GL renders linear scRGB into an FP16 texture)
+// and variable refresh (8-bit sRGB, a chain that may tear).
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "hdr_output.h"
@@ -16,6 +17,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 HMONITOR monitor;
 bool enabled;
+bool chain_hdr, chain_tearing, chain_asked_tearing, want_tearing;
 float peak;
 Uint64 next_check, retry_after;
 ComPtr<IDXGIAdapter1> adapter;
@@ -55,15 +57,27 @@ void release_surface() {
     shared.Reset();
     readback.clear();
 }
+DXGI_FORMAT chain_format() { return chain_hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM; }
+UINT chain_flags() { return chain_tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0; }
 void failed(const char *step, HRESULT code) {
-    rt_log("HDR: %s failed (%08lx), using SDR", step, (unsigned long)code);
+    rt_log("%s: %s failed (%08lx), using %s", chain_hdr ? "HDR" : "VRR", step, (unsigned long)code,
+           chain_hdr ? "SDR" : "the OpenGL swap");
     hdr_close();
     retry_after = SDL_GetTicks() + 5000;
 }
-bool create_chain(HWND window, int w, int h) {
+bool tearing_supported(IDXGIFactory2 *factory) {
+    ComPtr<IDXGIFactory5> f5;
+    BOOL allowed = FALSE;
+    return SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&f5))) &&
+           SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowed, sizeof(allowed))) && allowed;
+}
+bool create_chain(HWND window, int w, int h, bool hdr) {
     ComPtr<IDXGIFactory2> factory;
     if (!adapter || FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
         return false;
+    chain_hdr = hdr;
+    chain_asked_tearing = want_tearing;
+    chain_tearing = want_tearing && tearing_supported(factory.Get());
     HRESULT hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                    nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
     if (FAILED(hr)) {
@@ -73,29 +87,35 @@ bool create_chain(HWND window, int w, int h) {
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = w;
     desc.Height = h;
-    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.Format = chain_format();
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
     desc.Scaling = DXGI_SCALING_STRETCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    desc.Flags = chain_flags();
     ComPtr<IDXGISwapChain1> created;
     hr = factory->CreateSwapChainForHwnd(device.Get(), window, &desc, nullptr, nullptr, &created);
     if (FAILED(hr) || FAILED(hr = created.As(&chain))) {
-        failed("FP16 swap chain", hr);
+        failed(hdr ? "FP16 swap chain" : "flip-model swap chain", hr);
         return false;
     }
-    UINT supported = 0;
-    constexpr auto space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-    if (FAILED(hr = chain->CheckColorSpaceSupport(space, &supported)) ||
-        !(supported & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) || FAILED(hr = chain->SetColorSpace1(space))) {
-        failed("linear scRGB color space", hr);
-        return false;
+    if (hdr) {
+        UINT supported = 0;
+        constexpr auto space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+        if (FAILED(hr = chain->CheckColorSpaceSupport(space, &supported)) ||
+            !(supported & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) || FAILED(hr = chain->SetColorSpace1(space))) {
+            failed("linear scRGB color space", hr);
+            return false;
+        }
     }
     factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
     width = w;
     height = h;
+    if (!hdr)
+        rt_log("VRR: flip-model swap chain %d x %d, tearing %s", w, h,
+               chain_tearing ? "allowed" : "unavailable (VSync stays on the display's refresh)");
     return true;
 }
 bool create_surface() {
@@ -103,11 +123,11 @@ bool create_surface() {
     desc.Width = width;
     desc.Height = height;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.Format = chain_format();
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     HRESULT hr = device->CreateTexture2D(&desc, nullptr, &shared);
     if (FAILED(hr)) {
-        failed("FP16 presentation surface", hr);
+        failed("presentation surface", hr);
         return false;
     }
     glGenTextures(1, &texture);
@@ -128,13 +148,19 @@ bool create_surface() {
     glGenFramebuffers(1, &framebuffer);
     if (!object) {
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        if (chain_hdr)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        else
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        readback.resize(size_t(width) * height * 4);
+        readback.resize(size_t(width) * height * (chain_hdr ? 4 : 2));
     }
-    rt_log("HDR: FP16 linear scRGB %d x %d, display %.0f nits, %s", width, height, peak,
-           object ? "GPU interop" : "FP16 transfer");
+    if (chain_hdr)
+        rt_log("HDR: FP16 linear scRGB %d x %d, display %.0f nits, %s", width, height, peak,
+               object ? "GPU interop" : "FP16 transfer");
+    else
+        rt_log("VRR: presentation surface %s", object ? "GPU interop" : "CPU transfer");
     return true;
 }
 } // namespace
@@ -151,11 +177,14 @@ void hdr_close() {
     width = height = 0;
 }
 float hdr_display_peak() { return peak; }
-bool hdr_display_active(SDL_Window *window) {
+namespace {
+// The adapter driving the window's monitor, and whether Windows HDR is on there. Checked at most
+// once a second; a new monitor or a change of HDR state drops the swap chain.
+void locate(SDL_Window *window) {
     HMONITOR current = MonitorFromWindow(hwnd(window), MONITOR_DEFAULTTONEAREST);
     const auto now = SDL_GetTicks();
     if (current == monitor && now < next_check)
-        return enabled && now >= retry_after;
+        return;
     next_check = now + 1000;
     const bool old = enabled;
     enabled = false;
@@ -188,16 +217,17 @@ bool hdr_display_active(SDL_Window *window) {
     }
     monitor = current;
     adapter = found;
-    return enabled && now >= retry_after;
 }
-unsigned hdr_begin(SDL_Window *window, int w, int h) {
-    if (w <= 0 || h <= 0 || !enabled || SDL_GetTicks() < retry_after)
+unsigned begin(SDL_Window *window, int w, int h, bool hdr) {
+    if (w <= 0 || h <= 0 || SDL_GetTicks() < retry_after)
         return 0;
-    if (!chain && !create_chain(hwnd(window), w, h))
+    if (chain && (chain_hdr != hdr || chain_asked_tearing != want_tearing))
+        hdr_close();
+    if (!chain && !create_chain(hwnd(window), w, h, hdr))
         return 0;
     if (w != width || h != height) {
         release_surface();
-        HRESULT hr = chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+        HRESULT hr = chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, chain_flags());
         if (FAILED(hr)) {
             failed("resize", hr);
             return 0;
@@ -221,10 +251,24 @@ unsigned hdr_begin(SDL_Window *window, int w, int h) {
     }
     return framebuffer;
 }
+} // namespace
+
+bool hdr_display_active(SDL_Window *window) {
+    locate(window);
+    return enabled && SDL_GetTicks() >= retry_after;
+}
+unsigned hdr_begin(SDL_Window *window, int w, int h) {
+    return hdr_display_active(window) ? begin(window, w, h, true) : 0;
+}
+unsigned vrr_begin(SDL_Window *window, int w, int h) {
+    locate(window);
+    return adapter ? begin(window, w, h, false) : 0;
+}
+void present_chain_vrr(bool on) { want_tearing = on; }
 bool hdr_present(bool vsync) {
     if (!object) {
-        glReadPixels(0, 0, width, height, GL_RGBA, GL_HALF_FLOAT, readback.data());
-        context->UpdateSubresource(shared.Get(), 0, nullptr, readback.data(), width * 8, 0);
+        glReadPixels(0, 0, width, height, GL_RGBA, chain_hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, readback.data());
+        context->UpdateSubresource(shared.Get(), 0, nullptr, readback.data(), width * (chain_hdr ? 8 : 4), 0);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (object && !unlock_gl(interop, 1, &object)) {
@@ -235,7 +279,9 @@ bool hdr_present(bool vsync) {
     HRESULT hr = chain->GetBuffer(0, IID_PPV_ARGS(&back));
     if (SUCCEEDED(hr)) {
         context->CopyResource(back.Get(), shared.Get());
-        hr = chain->Present(vsync ? 1 : 0, 0);
+        // Tearing is allowed only without VSync: under G-SYNC or FreeSync it happens just above the
+        // display's range, which the renderer's frame cap keeps the game out of.
+        hr = chain->Present(vsync ? 1 : 0, !vsync && chain_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
     }
     if (FAILED(hr)) {
         failed("present", hr);

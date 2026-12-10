@@ -87,6 +87,7 @@ struct VideoOptions {
     double quit_after = 0;                   // seconds; 0 = run until the window closes
     bool widescreen = false;                 // the console's screen is 16:9 (SYSCONF), else 4:3
     bool fullscreen = false;                 // start fullscreen (borderless, at the desktop's mode)
+    bool windowed = false;                   // start in a window, whatever display mode was saved
     int window_w = 0, window_h = 0;          // the window's size; 0 = 720 lines at the screen's shape
     std::string graphics_file;              // optional per-user graphics preferences override
     std::string keys;                        // the key file: the Remote's buttons on keys and mouse buttons

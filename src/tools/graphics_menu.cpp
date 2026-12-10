@@ -102,6 +102,8 @@ bool edit_page(GraphicsMenu& menu, bool& applied, uint16_t pressed, uint16_t rep
         case GraphicsRow::Rate: draft.rate = cycle(draft.rate, std::array{0, 60, 120, 144, -1, -2}, step); break;
         case GraphicsRow::Aspect: draft.widescreen = !draft.widescreen; break;
         case GraphicsRow::VSync: draft.vsync = !draft.vsync; break;
+        case GraphicsRow::DisplayMode: draft.fullscreen = !draft.fullscreen; break;
+        case GraphicsRow::Vrr: draft.vrr = !draft.vrr; break;
         case GraphicsRow::ShowFps: draft.show_fps = !draft.show_fps; break;
         case GraphicsRow::Anisotropy:
             do { draft.anisotropy = cycle(draft.anisotropy, anisotropy_levels, step); }

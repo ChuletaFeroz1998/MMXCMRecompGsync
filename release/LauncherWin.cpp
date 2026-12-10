@@ -27,6 +27,7 @@ fs::path source, data, root, region, previous, log_path, previous_installations,
 bool portable, standalone, managed;
 HWND main_window, status, action, languages, log_button, rebuild, choose_disc, check_update;
 HWND resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times, controls_button;
+HWND borderless, variable_refresh;
 HWND hdr_output, paper_white, peak_brightness, texture_packs_button;
 HWND automatic_updates, change_folder, alternate_disc;
 HWND display_hint, game_hint, controls_hint;
@@ -360,7 +361,8 @@ int managed_prepare(const std::vector<std::wstring>& args) {
 int managed_play(const std::vector<std::wstring>& args) {
     if (!ready(region)) throw std::runtime_error("Set up your European GameCube disc before pressing Play.");
     const wchar_t* language = L"en";
-    bool fullscreen = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture";
+    // 1 fullscreen, 0 windowed, -1 the display mode saved with the graphics settings
+    int fullscreen = env(L"RECOMPLAUNCHER_MODE") == L"bigpicture" ? 1 : -1;
     auto prefs = graphics_file();
     std::ifstream input(prefs);
     auto settings = read_graphics_settings(input);
@@ -371,8 +373,9 @@ int managed_play(const std::vector<std::wstring>& args) {
         if (arg == L"--language=en") language = L"en";
         else if (arg == L"--language=fr") language = L"fr";
         else if (arg == L"--language=de") language = L"de";
-        else if (arg == L"--fullscreen") fullscreen = true;
-        else if (arg == L"--windowed") fullscreen = false;
+        else if (arg == L"--fullscreen") fullscreen = 1;
+        else if (arg == L"--windowed") fullscreen = 0;
+        else if (arg == L"--vrr=on" || arg == L"--vrr=off") settings.vrr = arg == L"--vrr=on";
         else if (arg == L"--aspect=16:9" || arg == L"--aspect=4:3") settings.widescreen = arg == L"--aspect=16:9";
         else if (arg == L"--vsync=on" || arg == L"--vsync=off") settings.vsync = arg == L"--vsync=on";
         // The 50 Hz fallback has no entry on the game page. A launch option can still choose it.
@@ -385,7 +388,8 @@ int managed_play(const std::vector<std::wstring>& args) {
     }
     if (settings != original) write_setting(prefs, graphics_settings_text(settings));
     auto command = game(language, false);
-    if (fullscreen) command.push_back(L"--fullscreen");
+    if (fullscreen == 1) command.push_back(L"--fullscreen");
+    if (fullscreen == 0) command.push_back(L"--windowed");
     start(command, false);
     WaitForSingleObject(child, INFINITE);
     return int(finish());
@@ -467,6 +471,8 @@ void read_graphics() {
     SendMessageW(vsync, BM_SETCHECK, s.vsync ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(show_fps, BM_SETCHECK, s.show_fps ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(frame_times, BM_SETCHECK, s.show_frame_times ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(borderless, BM_SETCHECK, s.fullscreen ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(variable_refresh, BM_SETCHECK, s.vrr ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(hdr_output, CB_SETCURSEL, s.hdr ? 1 : 0, 0);
     auto brightness = [](HWND box, int n) {
         if (index_of(box,n)<0) item(box,n,(std::to_wstring(n)+L" cd/m²").c_str());
@@ -483,6 +489,7 @@ void save_graphics() {
     s.widescreen = checked(widescreen); s.vsync = checked(vsync); s.show_fps = checked(show_fps);
     s.anisotropy = selected(anisotropy); s.supersampling = selected(render_scale);
     s.show_frame_times = checked(frame_times);
+    s.fullscreen = checked(borderless); s.vrr = checked(variable_refresh);
     s.hdr = selected(hdr_output) == 1;
     s.paper_white = selected(paper_white); s.peak_nits = selected(peak_brightness);
     refresh_samples(s);
@@ -514,7 +521,7 @@ void refresh(const wchar_t* message = nullptr) {
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
     for (auto control : {languages, resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times,
-                         hdr_output,paper_white,peak_brightness})
+                         borderless, variable_refresh, hdr_output,paper_white,peak_brightness})
         EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
     EnableWindow(controls_button, current && idle);
@@ -627,6 +634,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             vsync = view::checkbox(Page::Display, L"VSync", 115, 657, 289, 260);
             show_fps = view::checkbox(Page::Display, L"Show FPS", 116, 376, 334, 245);
             frame_times = view::checkbox(Page::Display, L"Frame-time graph", 119, 657, 334, 260);
+            borderless = view::checkbox(Page::Display, L"Borderless fullscreen", 124, 376, 379, 245);
+            variable_refresh = view::checkbox(Page::Display, L"G-SYNC / FreeSync", 125, 657, 379, 260);
 
             render_scale = view::field(Page::Rendering, L"Render scale", 118, 177);
             for (int percent : render_percentages)
@@ -809,7 +818,8 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if ((LOWORD(wp) >= 111 && LOWORD(wp) <= 113) || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
                     (LOWORD(wp) >= 120 && LOWORD(wp) <= 122)) save_graphics();
             }
-            if (HIWORD(wp) == BN_CLICKED && ((LOWORD(wp) >= 114 && LOWORD(wp) <= 116) || LOWORD(wp) == 119) && !child && !standalone)
+            if (HIWORD(wp) == BN_CLICKED && ((LOWORD(wp) >= 114 && LOWORD(wp) <= 116) || LOWORD(wp) == 119 || LOWORD(wp) == 124 || LOWORD(wp) == 125) &&
+                !child && !standalone)
                 save_graphics();
             return 0;
         case WM_APP + 1:

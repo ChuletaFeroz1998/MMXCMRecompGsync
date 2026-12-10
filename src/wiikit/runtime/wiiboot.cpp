@@ -3,7 +3,7 @@
 //     wiiboot EXTRACT_DIR [--nand DIR] [--fonts DIR] [--symbols symbols.tsv] [--mmio-log] [--watch SECONDS]
 //                         [--no-video] [--no-audio] [--scale N] [--frames-ahead N] [--dump DIR]
 //                         [--dump-every N] [--quit-after SECONDS] [--aspect 16:9|4:3]
-//                         [--language en|fr|es|de|it|nl|ja] [--fullscreen] [--window WxH] [--keys FILE]
+//                         [--language en|fr|es|de|it|nl|ja] [--fullscreen|--windowed] [--window WxH] [--keys FILE]
 //                         [--input auto|pad|keyboard] [--shader-list FILE]...
 //                         [--card FILE | --no-card]
 //
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
                              "                            [--no-video] [--no-audio] [--scale N] [--frames-ahead N] "
                              "[--dump DIR] [--dump-every N] [--quit-after SECONDS]\n"
                              "                            [--aspect 16:9|4:3] [--language en|fr|es|de|it|nl|ja] "
-                             "[--fullscreen] [--window WxH] [--graphics-config FILE] [--keys FILE]\n"
+                             "[--fullscreen|--windowed] [--window WxH] [--graphics-config FILE] [--keys FILE]\n"
                              "                            [--input auto|pad|keyboard] [--record-input FILE] [--replay-input FILE]\n"
                              "                            [--card FILE | --no-card]\n");
         return 2;
@@ -121,6 +121,7 @@ int main(int argc, char** argv) {
             if (so.language < 0) { std::fprintf(stderr, "wiiboot: --language is one of en fr es de it nl ja\n"); return 2; }
             ++i;
         } else if (!std::strcmp(argv[i], "--fullscreen")) vo.fullscreen = true;
+        else if (!std::strcmp(argv[i], "--windowed")) vo.windowed = true;
         else if (!std::strcmp(argv[i], "--keys") && i + 1 < argc) vo.keys = argv[++i];
         else if (!std::strcmp(argv[i], "--shader-cache") && i + 1 < argc) vo.shader_cache = argv[++i];
         else if (!std::strcmp(argv[i], "--shader-list") && i + 1 < argc) vo.shader_lists.push_back(argv[++i]);

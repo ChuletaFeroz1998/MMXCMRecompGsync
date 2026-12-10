@@ -1555,6 +1555,18 @@ int extra_rate() {
     return (rate == -1 ? display_refresh : rate) <= video_field_rate() + .5 ? 0 : rate;
 }
 
+// With G-SYNC or FreeSync, a target at or above the display's refresh rate is held a little below
+// it, inside the range where the driver varies the refresh; Unlocked is held there too. Without
+// VRR, Match display is the refresh rate and Unlocked has no target.
+double vrr_ceiling() { return std::max(30.0, std::min(display_refresh - 3.0, display_refresh * 0.97)); }
+double target_hz(int rate) {
+    const bool vrr = graphics.active.vrr;
+    double hz = rate > 0 ? rate : rate == -1 ? display_refresh : 0;
+    if (vrr && rate == -2) hz = vrr_ceiling();
+    else if (vrr && hz > 0) hz = std::min(hz, vrr_ceiling());
+    return hz;
+}
+
 void choose_real_frame() {
     if (!paint_overlay) return;
     const bool expensive = native_only_frame ? alternate_efb.scale.above(1) || alternate_efb.samples : efb_scale.above(1) || ms_samples;
@@ -1903,6 +1915,13 @@ void update_graphics() {
         }
         graphics.active = wanted;
         if (wanted.vsync != old.vsync) graphics.active.vsync = set_vsync(wanted.vsync, old.vsync);
+        if (wanted.vrr != old.vrr) {
+            present_chain_vrr(wanted.vrr);
+            if (!wanted.vrr && !want_highlights) hdr_close();     // back to the OpenGL swap
+            rt_log("video: G-SYNC / VRR %s", wanted.vrr ? "on" : "off");
+        }
+        if (wanted.fullscreen != old.fullscreen && wanted.fullscreen != bool(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN))
+            SDL_SetWindowFullscreen(win, wanted.fullscreen);
         if (wanted.widescreen != old.widescreen && !opt.window_w &&
             !(SDL_GetWindowFlags(win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) {
             int w, h;
@@ -2492,6 +2511,17 @@ bool present_hdr(int w, int h, Rect picture, const Tex* image, const std::array<
     glUseProgram(hdr_prog); glBindVertexArray(empty_vao); glDrawArrays(GL_TRIANGLES,0,3); glBindVertexArray(vao);
     return hdr_present(graphics.active.vsync);
 }
+// G-SYNC / FreeSync: the composed window goes to a flip-model swap chain, rows turned for D3D.
+bool present_vrr(int w, int h) {
+    if (!graphics.active.vrr) return false;
+    const GLuint target = vrr_begin(win, w, h);
+    if (!target) { glBindFramebuffer(GL_FRAMEBUFFER, 0); return false; }
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    glBlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    return hdr_present(graphics.active.vsync);
+}
 
 void present(bool native_tick, bool paced, bool repeat = false) {
     int ww = 0, wh = 0;
@@ -2618,7 +2648,7 @@ void present(bool native_tick, bool paced, bool repeat = false) {
         std::snprintf(name, sizeof name, "/frame_%06llu.png", (unsigned long long)cnt.scanouts);
         write_png(std::string(opt.dump_dir) + name, ww, wh, flip.data());
     }
-    if (!present_hdr(ww,wh,r,image,overlays)) SDL_GL_SwapWindow(win);
+    if (!present_hdr(ww,wh,r,image,overlays) && !present_vrr(ww,wh)) SDL_GL_SwapWindow(win);
     last_swap = Clock::now();
     record_frame_time(between ? FrameEvent::Interpolated : repeat ? FrameEvent::Repeat : FrameEvent::Present, cnt.frames,
                       graphics.active.show_frame_times);
@@ -2963,10 +2993,17 @@ void video_run(const char* title) {
     int h0 = opt.window_h ? opt.window_h : 720;
     SDL_WindowFlags wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (paint_overlay) wflags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    if (opt.fullscreen) wflags |= SDL_WINDOW_FULLSCREEN;
+    // --fullscreen and --windowed override the saved display mode for this run
+    const bool start_fullscreen = opt.fullscreen || (paint_overlay && graphics.active.fullscreen && !opt.windowed);
+    if (start_fullscreen) wflags |= SDL_WINDOW_FULLSCREEN;
+    {
+        std::lock_guard lock(graphics_mutex);
+        graphics.active.fullscreen = start_fullscreen;
+        present_chain_vrr(graphics.active.vrr);
+    }
     win = SDL_CreateWindow(title, w0, h0, wflags);
     if (!win) rt_die("video: SDL_CreateWindow: %s", SDL_GetError());
-    if (paint_overlay && opt.window_w && !opt.fullscreen) {
+    if (paint_overlay && opt.window_w && !start_fullscreen) {
         float density = SDL_GetWindowPixelDensity(win);
         if (density > 1) {
             SDL_SetWindowSize(win, std::lround(w0 / density), std::lround(h0 / density));
@@ -2980,9 +3017,10 @@ void video_run(const char* title) {
         std::lock_guard lock(graphics_mutex);
         graphics.active.vsync = set_vsync(graphics.active.vsync, false);
     }
-    if (paint_overlay) rt_log("video: aspect %s, VSync %s, FPS display %s",
+    if (paint_overlay) rt_log("video: aspect %s, VSync %s, FPS display %s, %s, G-SYNC / VRR %s",
         graphics.active.widescreen ? "16:9" : "4:3", graphics.active.vsync ? "on" : "off",
-        graphics.active.show_fps ? "on" : "off");
+        graphics.active.show_fps ? "on" : "off", start_fullscreen ? "borderless fullscreen" : "windowed",
+        graphics.active.vrr ? "on" : "off");
     if (!gl_load()) rt_die("video: OpenGL functions missing");
     rt_log("video: %s, %s", (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
 #ifndef WIIKIT_GL41
@@ -3059,7 +3097,15 @@ void video_run(const char* title) {
                 (e.key.scancode == SDL_SCANCODE_F11 ||
                  ((e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) &&
                   (e.key.mod & SDL_KMOD_ALT))))
-                SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
+            {
+                const bool full = !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
+                SDL_SetWindowFullscreen(win, full);
+                if (paint_overlay) {   // remembered as the display mode, as the settings page's choice is
+                    std::lock_guard lock(graphics_mutex);
+                    graphics.active.fullscreen = full;
+                    save_graphics(graphics.active);
+                }
+            }
             // F12: the next frame's GX commands to a file (debugging, as WIIKIT_GXTRACE)
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat)
                 gx_trace_next_frame();
@@ -3266,14 +3312,14 @@ void video_run(const char* title) {
         const bool within_budget = remaining > estimated + .002;
         const bool can_generate = moving && within_budget;
         const bool due = display_now >= next_present;
-        const bool fixed_rate = rate > 0 || rate == -1;
+        const bool fixed_rate = rate > 0 || rate == -1 || (rate == -2 && graphics.active.vrr);
         const bool dump_due = native_tick && opt.dump_dir && cnt.scanouts % opt.dump_every == 0;
         // A still picture keeps a fixed target's cadence: the newest frame is shown again at the
         // target's interval, while a whole interval remains before the next real frame. A target
         // that is no multiple of the game's rate stays below itself: 144 shows 120 pictures.
         static Clock::time_point real_shown{};
         static int repeats = 0;
-        const double target_period = fixed_rate ? 1.0 / (rate == -1 ? refresh : (float)rate) : 0;
+        const double target_period = fixed_rate ? 1.0 / target_hz(rate) : 0;
         const auto next_repeat = [&] {
             return real_shown + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(target_period * (repeats + 1)));
         };
@@ -3312,7 +3358,7 @@ void video_run(const char* title) {
             }
             if (fixed_rate && !again && (moving || swaps_before != cnt.presents)) {
                 // A real frame shown between moving scenes counts toward the same target.
-                const double seconds = 1.0 / (rate == -1 ? refresh : (float)rate);
+                const double seconds = 1.0 / target_hz(rate);
                 const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
                 next_present = std::max(next_present + period, tp);
                 if (next_present <= tp) next_present = tp + period;
@@ -3322,7 +3368,7 @@ void video_run(const char* title) {
         }
         if (!busy) {
             const auto now = Clock::now();
-            if (can_generate && rate == -2) continue;
+            if (can_generate && rate == -2 && !fixed_rate) continue;
             int timeout = can_generate ? (int)std::ceil(std::chrono::duration<double, std::milli>(next_present - now).count())
                         : repeat_fits() ? (int)std::ceil(std::chrono::duration<double, std::milli>(next_repeat() - now).count()) : 5;
             SDL_WaitSemaphoreTimeout(wake, std::clamp(timeout, 0, 5));

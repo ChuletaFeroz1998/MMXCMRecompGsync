@@ -60,7 +60,7 @@ constexpr GameLabels game_labels[] = {
     {"Schwierigkeit", "Steuerung", "Belegung ändern…", "Öffnen", "Der nächste Terminal-Speicherstand übernimmt die Auswahl.", "Kamerageschwindigkeit"}
 };
 using enum GraphicsRow;
-constexpr GraphicsRow display_rows[] = {Resolution, Scale, Filter, Aspect, VSync};
+constexpr GraphicsRow display_rows[] = {Resolution, Scale, Filter, Aspect, DisplayMode, VSync, Vrr};
 constexpr GraphicsRow quality_rows[] = {Msaa, Anisotropy};
 constexpr GraphicsRow rate_rows[] = {Rate, ShowFps, FrameTimes};
 #ifdef _WIN32
@@ -127,6 +127,10 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
         }
         static constexpr const char* hdr_names[][3] = {{"HDR output","Paper white","Peak brightness"},{"Sortie HDR","Blanc de référence","Luminosité maximale"},{"HDR-Ausgabe","Referenzweiß","Spitzenhelligkeit"}};
         const auto& hdr=hdr_names[menu.language];
+        static constexpr const char* display_names[][4] = {{"Display mode","Windowed","Borderless","G-SYNC / VRR"},
+                                                           {"Mode d’affichage","Fenêtre","Sans bordure","G-SYNC / VRR"},
+                                                           {"Anzeigemodus","Fenster","Randlos","G-SYNC / VRR"}};
+        const auto& display=display_names[menu.language];
         const auto& game = game_labels[menu.language];
         const auto s = menu.draft;
         const auto name = [&](GraphicsRow r) -> std::string {
@@ -136,6 +140,8 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
             case GraphicsRow::Filter: return t.filter;
             case GraphicsRow::Aspect: return t.aspect;
             case GraphicsRow::VSync: return t.vsync;
+            case GraphicsRow::DisplayMode: return display[0];
+            case GraphicsRow::Vrr: return display[3];
             case GraphicsRow::Msaa: return t.aa;
             case GraphicsRow::Anisotropy: return t.anisotropy;
             case GraphicsRow::Rate: return t.rate;
@@ -159,6 +165,8 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
             case GraphicsRow::Filter: return s.linear_downsample ? t.linear : t.area;
             case GraphicsRow::Aspect: return s.widescreen ? "16:9" : "4:3";
             case GraphicsRow::VSync: return s.vsync ? t.on : t.off;
+            case GraphicsRow::DisplayMode: return s.fullscreen ? display[2] : display[1];
+            case GraphicsRow::Vrr: return s.vrr ? t.on : t.off;
             case GraphicsRow::Msaa: return s.samples ? std::to_string(s.samples) + "× MSAA" : t.off;
             case GraphicsRow::Anisotropy: return s.anisotropy > 1 ? std::to_string(s.anisotropy) + "×" : t.off;
             case GraphicsRow::Rate:
@@ -170,7 +178,12 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
             case GraphicsRow::PaperWhite: return std::to_string(s.paper_white) + " cd/m²";
             case GraphicsRow::Peak: return s.peak_nits ? std::to_string(s.peak_nits) + " cd/m²" : t.display;
             case GraphicsRow::Difficulty: return difficulty_labels[menu.language].modes[menu.difficulty];
-            case GraphicsRow::CameraSpeed: return s.camera_speed == 100 ? t.original : s.camera_speed == 150 ? "1.5×" : "2×";
+            case GraphicsRow::CameraSpeed: {
+                if (s.camera_speed == 100) return t.original;
+                std::string speed = std::to_string(s.camera_speed / 100);
+                if (s.camera_speed % 100) speed += "." + std::to_string(s.camera_speed % 100 / 10);
+                return speed + "×";
+            }
             case GraphicsRow::Controls: return game.edit;
             }
             return {};

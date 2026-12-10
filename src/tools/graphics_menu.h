@@ -5,7 +5,7 @@
 
 enum class GraphicsPage { Hidden, Options, Selected, Graphics, NewGameDifficulty };
 enum class GraphicsRow {
-    Resolution, Scale, Filter, Aspect, VSync, Msaa, Anisotropy, Rate, ShowFps, FrameTimes,
+    Resolution, Scale, Filter, Aspect, DisplayMode, VSync, Vrr, Msaa, Anisotropy, Rate, ShowFps, FrameTimes,
     Hdr, PaperWhite, Peak, Difficulty, CameraSpeed, Controls
 };
 struct GraphicsMenu {
