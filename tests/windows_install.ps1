@@ -97,3 +97,11 @@ $missing = Join-Path $Root 'never installed'
 $rejected = $false
 try { [void](Get-ExistingPlayer $missing 8) } catch { $rejected = $true }
 Check ($rejected -and !(Test-Path -LiteralPath $missing)) 'An empty selection created an installation'
+
+# A folder too deep for ordinary Windows paths installs where long paths are enabled. Elsewhere setup says why it stopped.
+$deep = (Join-Path $Root 'Deep library\').PadRight(200, 'x')
+$reason = ''
+try { $exe = Install-Player $Archive $Digest 8 'Portable' $deep $null $default $menu } catch { $reason = $_.Exception.Message }
+if ($reason) { Check ($reason -like '*too long for Windows*') "A deep folder failed without naming its path length: $reason" }
+else { Check ([IO.File]::Exists($exe)) 'A deep folder lost its launcher' }
+Check (!(Get-ChildItem -LiteralPath $deep -Force -Filter '.cm-*')) 'A deep install left its staging folder'

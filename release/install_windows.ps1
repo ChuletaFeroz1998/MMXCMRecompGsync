@@ -206,7 +206,19 @@ function Install-Player($Archive, $Digest, [int]$Build, $Mode, $Folder, $Registr
         } elseif ([IO.File]::Exists((Join-Path $root "$name.exe"))) {
             throw 'This folder contains a launcher. Choose a separate folder for the standard installation.'
         }
-        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $stage)
+        try { [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $stage) }
+        catch {
+            # Without the Windows long-path policy, a path beyond 259 characters is reported as a missing folder.
+            $cause = $_.Exception.GetBaseException()
+            $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+            try { $longest = ($zip.Entries | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum }
+            finally { $zip.Dispose() }
+            if (($cause -is [IO.DirectoryNotFoundException] -or $cause -is [IO.PathTooLongException]) -and
+                $stage.Length + 1 + $longest -gt 259) {
+                throw 'The path of this folder is too long for Windows. Move the game to a folder nearer the drive root, such as C:\Games.'
+            }
+            throw
+        }
         $payload = Join-Path $stage $name
         if ($SingleExe) {
             if (!$managed) { [IO.File]::Copy($SingleExe, (Join-Path $payload "$name.exe")) }

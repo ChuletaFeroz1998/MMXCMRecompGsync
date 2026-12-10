@@ -59,7 +59,9 @@ void paths() {
         if (!library_data.empty() && !library_data.is_absolute())
             throw std::runtime_error("RecompLauncher must supply an absolute data folder.");
         data = library_data.empty() ? app / L"recompdata" : library_data;
-        source = data / L"cache/support" / MMXCM_SUPPORT_SHA / L"Source";
+        // Sixteen digits name the folder, as for the tools, to leave room in Windows' 259-character
+        // paths for a deep library folder. launcher-support.txt holds the whole digest.
+        source = data / L"cache/support" / std::wstring(MMXCM_SUPPORT_SHA).substr(0, 16) / L"Source";
         portable = true;
         standalone = false;
         installations = data / L"Installations";

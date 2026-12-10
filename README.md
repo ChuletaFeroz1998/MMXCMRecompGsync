@@ -51,6 +51,7 @@ Choose your language and press **Play**. The installed game can run offline. Sav
 
 - If the disc is rejected, check its ID and revision and select your image again.
 - If the build stops, open **Build & updates → Open Log**. In an installed copy, **Update Game** retries the build. If first setup never finished, use **Choose RVZ…** and select the same folder.
+- If setup says a folder’s path is too long, or that it could not find part of a path, move the game folder nearer the drive root, such as `C:\Games`, and set it up again.
 - If a save is missing, check the installation mode and memory-card location below.
 - If 3D scenes run at about half the frame rate of menus, the graphics card is falling behind. Choose a lower resolution or antialiasing level in **Options → Graphics…**.
 
