@@ -16,6 +16,9 @@ PPCFunc title_original, title_options_original, camp_original, options_original;
 PPCFunc movie_original, camera_original, battle_camera_original, si_response_original;
 PPCFunc mode_question_original, archive_sync, end_task;
 GraphicsMenu menu, published;
+// The same page over a paused game, from F1 or the pause box. The window's thread owns it.
+GraphicsMenu host_menu;
+bool host_shown = false, host_applied = false;
 std::mutex publish_mutex;
 uint32_t owner = 0;
 bool visited = false;
@@ -40,12 +43,13 @@ template<size_t N> int cycle(int value, const std::array<int, N>& choices, int s
     return choices[(index + step + count) % count];
 }
 
-void edit_page() {
+// False when Back leaves the page.
+bool edit_page(GraphicsMenu& menu, bool& applied, uint16_t pressed, uint16_t repeating) {
     const auto status = video_graphics_status();
     menu.result = applied ? status.result : GraphicsResult::Ready;
     if (applied && status.result == GraphicsResult::LowerSamples) menu.draft.samples = status.active.samples;
     if (pressed & back) {
-        menu.page = GraphicsPage::Selected;
+        return false;
     } else if (repeating & (up | down)) {
         menu.row = (menu.row + graphics_menu_rows + ((repeating & up) ? -1 : 1)) % graphics_menu_rows;
     } else if (repeating & (left | right)) {
@@ -80,6 +84,47 @@ void edit_page() {
         applied = true;
         menu.result = GraphicsResult::Applying;
     }
+    return true;
+}
+
+void trace_page(const char* name, const GraphicsMenu& menu) {
+    if (std::getenv("WIIKIT_GRAPHICS_TRACE"))
+        rt_log("%s: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d",
+               name, int(menu.page), menu.language, menu.row, menu.draft.height, menu.draft.samples, menu.draft.rate, int(menu.result),
+               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps);
+}
+
+bool open_host_page() {
+    const auto status = video_graphics_status();
+    {
+        std::lock_guard lock(publish_mutex);
+        if (published.page == GraphicsPage::Graphics) return false;      // on screen already, from the game's Options
+    }
+    host_menu = {};
+    host_menu.page = GraphicsPage::Graphics;
+    host_menu.language = std::min(ld32(menu_language), 2u);
+    host_menu.draft = status.active;
+    host_applied = false;
+    host_shown = true;
+    trace_page("settings-page", host_menu);
+    return true;
+}
+
+bool host_page_input(uint16_t pressed, uint16_t repeating) {
+    static constexpr uint16_t map[][2] = {{SETTINGS_UP, up}, {SETTINGS_DOWN, down}, {SETTINGS_LEFT, left},
+                                          {SETTINGS_RIGHT, right}, {SETTINGS_ACCEPT, accept}, {SETTINGS_BACK, back}};
+    uint16_t new_presses = 0, repeats = 0;
+    for (const auto& m : map) {
+        if (pressed & m[0]) new_presses |= m[1];
+        if (repeating & m[0]) repeats |= m[1];
+    }
+    const auto before = host_menu;
+    if (host_shown && !edit_page(host_menu, host_applied, new_presses, repeats)) {
+        host_shown = false;
+        host_menu.page = GraphicsPage::Hidden;
+    }
+    if (!(host_menu == before)) trace_page("settings-page", host_menu);
+    return host_shown;
 }
 
 void options(PPCContext& c) {
@@ -93,7 +138,7 @@ void options(PPCContext& c) {
     if (interactive()) {
         uint8_t stock_row = ld8(work + 0x17b); // volume has two selectable rows, last stock index is 6
         if (menu.page == GraphicsPage::Graphics) {
-            edit_page();
+            if (!edit_page(menu, applied, pressed, repeating)) menu.page = GraphicsPage::Selected;
         } else if (menu.page == GraphicsPage::Selected) {
             if (repeating & (up | down)) {
                 st8(work + 0x17b, (repeating & up) ? 6 : 0);
@@ -121,10 +166,7 @@ void publish_menu() {
     std::lock_guard lock(publish_mutex);
     if (menu == published) return;
     published = menu;
-    if (std::getenv("WIIKIT_GRAPHICS_TRACE"))
-        rt_log("graphics-menu: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d",
-               int(menu.page), menu.language, menu.row, menu.draft.height, menu.draft.samples, menu.draft.rate, int(menu.result),
-               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps);
+    trace_page("graphics-menu", menu);
 }
 
 bool handle_new_game_input(uint32_t task) {
@@ -195,6 +237,7 @@ void parent(PPCContext& c, PPCFunc original) {
 }
 
 GraphicsMenu graphics_menu_snapshot() {
+    if (host_shown) return host_menu;        // the window's thread asks, and owns both
     std::lock_guard lock(publish_mutex);
     return published;
 }
@@ -239,6 +282,7 @@ void install_graphics_menu() {
         }
     });
     video_install_graphics("Mega Man X Command Mission", paint_graphics_menu, game_prompt_atlas);
+    video_install_settings_page({open_host_page, host_page_input});
     // 60 Hz unless graphics.cfg holds "sixty_hz 0", the 50 Hz fallback. No menu offers the choice.
     if (video_graphics_status().active.sixty_hz) {
         // Generated code from before this hook asks the retail question.

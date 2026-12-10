@@ -3,10 +3,11 @@
 inline constexpr char DEFAULT_KEYS[] =
     "# wiiboot's keys: each Wii Remote button, then the keys and mouse buttons that press it.\n"
     "# Keys by SDL's names (https://wiki.libsdl.org/SDL3/SDL_Scancode): A..Z, 0..9, Return,\n"
-    "# Space, Tab, Backspace, Left Shift, Up, Down, Left, Right, Keypad Enter, F1..F10...\n"
+    "# Space, Tab, Backspace, Left Shift, Up, Down, Left, Right, Keypad Enter, F2..F10...\n"
     "# Mouse buttons: Mouse Left, Mouse Right, Mouse Middle, Mouse X1, Mouse X2; Drag Left, Drag Right,\n"
     "# Drag Middle: the button held and the mouse moving fast (a swing: Shake = Drag Left).\n"
-    "# Fixed: Esc (the pause box), F11 and Alt+Enter (fullscreen), F12 (trace a frame's GX commands). Delete the file for the defaults.\n"
+    "# Fixed: Esc (the pause box), F1 (the settings page), F11 and Alt+Enter (fullscreen), F12 (trace a frame's GX commands).\n"
+    "# Delete the file for the defaults.\n"
     "A     = Return, Keypad Enter, Mouse Left\n"
     "B     = Backspace, Mouse Right\n"
     "Up    = W, Up\n"

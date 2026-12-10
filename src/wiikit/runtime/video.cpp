@@ -117,6 +117,15 @@ size_t highlight_bytes = 0;
 bool needs_resolve = true, drawable_changed = false, redraw_window = true;
 std::atomic<bool> async_draw_done{false};
 GraphicsOverlay paint_overlay = nullptr;
+// The settings page over the paused game. Opening lasts until the renderer has finished the frame
+// it is drawing; while the page is open no record is executed, and the game waits as its queue fills.
+SettingsPage settings_page;
+enum class Settings { Closed, Opening, Open } settings_state = Settings::Closed;
+bool settings_wide = false;      // the held picture keeps the shape it was drawn for
+bool frame_reached = false;      // exec stopped at the end of a frame
+int resumed_frames = 0;          // frames that queued up behind the page: no sign of a slow GPU
+bool pad_withheld = false;       // the page has the pad, and then until its buttons are released
+ClassicState host_classic;       // channel 1 as the host reads it
 controls::AtlasLookup lookup_prompts = nullptr;
 TexturePacks texture_packs;
 controls::Document prompt_bindings;
@@ -231,7 +240,7 @@ struct SceneFrame {
     std::vector<GxPose> poses;
     std::vector<std::array<GLuint, 8>> textures;
     std::unordered_map<GLuint, std::shared_ptr<GLuint>> retained;
-    bool complete = false, perspective = false, cut = false;
+    bool complete = false, posed = false, cut = false;
 };
 SceneFrame recording_scene, display_scene;
 std::vector<GxPose> previous_poses;
@@ -254,7 +263,7 @@ GLuint motion_vbo = 0;
 Clock::time_point scene_time;
 double source_interval = .020;
 float display_refresh = 60;
-uint64_t extra_presents = 0, moving_scenes = 0;
+uint64_t extra_presents = 0, moving_scenes = 0, repeated_presents = 0;
 Clock::time_point last_swap;
 std::unordered_map<std::string, GLuint> programs;       // by the registers that shape the code (gx_shader_key)
 // by the code itself: registers a game rewrites with bits the generator
@@ -1557,6 +1566,7 @@ void choose_real_frame() {
         std::lock_guard lock(qmx);
         behind = q_frames > 1;
     }
+    if (resumed_frames > 0) { --resumed_frames; behind = false; }
     if (behind) catch_up_until = now + std::chrono::milliseconds(expensive ? 500 : 100);
     const bool catching_up = now < catch_up_until;
     if (catching_up && (recording_valid || display_scene.complete)) reset_scenes();
@@ -1578,7 +1588,7 @@ void finish_scene() {
     std::erase_if(display_copies, [](const auto& item) { return !replay_writes.contains(item.first); });
     previous_output = std::move(current_output);
     current_output = {};
-    if (display_scene.perspective && !display_scene.cut) {
+    if (display_scene.posed && !display_scene.cut) {
         if (auto it = xfbs.find(last_xfb); it != xfbs.end()) {
             current_output = it->second;
             // The current XFB stays in xfbs until the next real frame. Only
@@ -1596,12 +1606,12 @@ void finish_scene() {
     source_interval = std::clamp(std::round(elapsed / field), 1.0, 4.0) * field;
     recording_scene.poses.clear(); recording_scene.textures.clear();
     recording_scene.retained.clear(); recording_scene.commands.clear();
-    recording_scene.perspective = recording_scene.cut = false;
+    recording_scene.posed = recording_scene.cut = false;
     recording_scene.start.save();
     recording_valid = true;
     // Snapshot the post-copy EFB, including retained color and depth from
     // partial clears. A transition from a movie warms up on real scene frames.
-    recording_scene.complete = display_scene.perspective && !display_scene.cut && target_for(recording_scene.seed, efb_scale, 0);
+    recording_scene.complete = display_scene.posed && !display_scene.cut && target_for(recording_scene.seed, efb_scale, 0);
     if (recording_scene.complete) {
         resolve_efb(); glDisable(GL_SCISSOR_TEST);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, resolved_fbo);
@@ -1628,12 +1638,14 @@ void capture_draw(uint8_t prim, uint8_t flags, const uint8_t* data, uint32_t cou
     }
     frame.textures.push_back(textures);
     frame.poses.push_back(gx_capture_pose(xf, prim, flags, material, data, count));
-    frame.perspective |= !frame.poses.back().vertices.empty();
+    frame.posed |= !frame.poses.back().vertices.empty();
 }
 
-void exec(const std::vector<uint8_t>& data) {
-    const uint8_t* p = data.data();
-    const uint8_t* end = p + data.size();
+// Executes a record from an offset. Asked to stop at a frame's end, it returns the offset after
+// that frame and sets frame_reached; otherwise the record's size.
+size_t exec(const std::vector<uint8_t>& data, size_t from = 0, bool stop_at_frame = false) {
+    const uint8_t* p = data.data() + from;
+    const uint8_t* end = data.data() + data.size();
     while (p < end) {
         const uint8_t* start = p;
         uint8_t command = *p++;
@@ -1713,6 +1725,7 @@ void exec(const std::vector<uint8_t>& data) {
         case VC_TEXEFB: { uint8_t m = rd<uint8_t>(p); map_src[m] = 1ull << 32 | rd<uint32_t>(p); break; }
         case VC_FRAME:
             if (paint_overlay) { update_graphics(); choose_real_frame(); finish_scene(); }
+            if (stop_at_frame) { frame_reached = true; return static_cast<size_t>(p - data.data()); }
             break;
         case VC_DRAWDONE: if (!replaying) gx_draw_done_reached(); break;
         case VC_SCENE_CUT: if (!replaying) recording_scene.cut = true; break;
@@ -1724,6 +1737,7 @@ void exec(const std::vector<uint8_t>& data) {
             else { recording_valid = false; recording_scene.complete = false; }
         }
     }
+    return data.size();
 }
 
 bool render_intermediate(float alpha) {
@@ -1914,7 +1928,7 @@ void update_graphics() {
 // is the pointer; the buttons come from a key file (--keys, keys.txt next to
 // the extracted disc by default), written with the defaults when there is
 // none. Home has no key: Esc opens the port's own menu (video_run) instead
-// of the Wii's; F11 and Alt+Enter switch fullscreen. The file's
+// of the Wii's; F1 a port's settings page; F11 and Alt+Enter switch fullscreen. The file's
 // [Classic Controller] section does the same for the Classic Controller
 // (video_classic); a file without one takes the defaults' for it.
 // a key or a mouse button (mask); drag: only while the mouse moves fast with the button held;
@@ -2205,8 +2219,15 @@ void publish_pad(const PadState& remote, ClassicState (&channels)[4]) {
         if (chan_pad[i] && !(i == 0 && input_mode() == INPUT_MODE_KEYBOARD))
             merge(channels[i], classic_from_pad(chan_pad[i]));
     update_rumble();
+    host_classic = channels[0];
+    if (pad_withheld) {
+        const auto& s = host_classic;
+        const bool idle = !s.buttons && std::hypot(s.lx, s.ly) < .5f && std::hypot(s.rx, s.ry) < .5f && s.lt < .5f && s.rt < .5f;
+        if (settings_state == Settings::Closed && idle) pad_withheld = false;
+        else for (auto& channel : channels) channel = ClassicState{channel.connected};
+    }
     std::lock_guard<std::mutex> lk(pad_mx);
-    pad = remote;
+    pad = pad_withheld ? PadState{} : remote;
     std::copy_n(channels, 4, classic);
 }
 
@@ -2472,13 +2493,15 @@ bool present_hdr(int w, int h, Rect picture, const Tex* image, const std::array<
     return hdr_present(graphics.active.vsync);
 }
 
-void present(bool native_tick, bool paced) {
+void present(bool native_tick, bool paced, bool repeat = false) {
     int ww = 0, wh = 0;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     if (ww <= 0 || wh <= 0) return;
-    Rect r = picture_rect((float)ww, (float)wh, graphics.active.widescreen);
+    const bool held = settings_state == Settings::Open;
+    const bool wide = held ? settings_wide : graphics.active.widescreen;
+    Rect r = picture_rect((float)ww, (float)wh, wide);
     Rect menu_rect = r;
-    if (graphics.active.widescreen) {
+    if (wide) {
         menu_rect.w = r.w * original_width_in_wide;
         menu_rect.x += (r.w - menu_rect.w) / 2;
     }
@@ -2495,7 +2518,8 @@ void present(bool native_tick, bool paced) {
         }
         redraw_window = true;
     }
-    const bool catching_up = native_only_frame || Clock::now() < catch_up_until;
+    // Behind the settings page the newest finished frame stays up, whatever the waiting game latches.
+    const bool catching_up = native_only_frame || held || Clock::now() < catch_up_until;
     auto it = xfbs.find(catching_up ? last_xfb : xfb_addr.load());
     if (it == xfbs.end()) it = xfbs.find(last_xfb);
     struct Scanout {
@@ -2515,7 +2539,7 @@ void present(bool native_tick, bool paced) {
     static bool previous_between = false;
     const bool notice_visible=update_difficulty_notice();
     const bool counter_changed = graphics.active.show_fps && update_fps_text();
-    if (!between && !previous_between && current == previous && !redraw_window && !dump) {
+    if (!between && !previous_between && current == previous && !redraw_window && !dump && !repeat) {
         if (!counter_changed) return;
         ++counter_only_swaps;
     }
@@ -2596,7 +2620,8 @@ void present(bool native_tick, bool paced) {
     }
     if (!present_hdr(ww,wh,r,image,overlays)) SDL_GL_SwapWindow(win);
     last_swap = Clock::now();
-    record_frame_time(between ? FrameEvent::Interpolated : FrameEvent::Present, cnt.frames, graphics.active.show_frame_times);
+    record_frame_time(between ? FrameEvent::Interpolated : repeat ? FrameEvent::Repeat : FrameEvent::Present, cnt.frames,
+                      graphics.active.show_frame_times);
 }
 
 void setup() {
@@ -2706,6 +2731,7 @@ void video_install_graphics(const char* app_name, GraphicsOverlay overlay, contr
     texture_packs.open(std::filesystem::path(opt.graphics_file).parent_path()/"Texture Packs");
     if (opt.scale > 0) graphics.active.height = opt.scale * 480;
 }
+void video_install_settings_page(SettingsPage page) { settings_page = page; }
 PictureSize video_picture_size(const GraphicsSettings& draft) {
     if (draft == graphics.active && displayed_picture.internal_w) return displayed_picture;
     int w = 0, h = 0;
@@ -2890,6 +2916,23 @@ void video_run_headless_pad() {
 }
 
 // ---- the window --------------------------------------------------------------------------------
+Clock::time_point settings_asked{};
+bool settings_fresh = false;
+void open_settings() {
+    if (settings_state != Settings::Closed || !settings_page.open || !settings_page.open()) return;
+    settings_state = Settings::Opening;
+    settings_asked = Clock::now();
+    settings_fresh = true;
+    pad_withheld = true;
+}
+void close_settings() {
+    settings_state = Settings::Closed;
+    // The frames the game queued before it stopped are drawn in full. The pad stays withheld
+    // until the button that closed the page is released.
+    resumed_frames = 4;
+    redraw_window = true;
+}
+
 void video_run(const char* title) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) rt_die("video: SDL_Init: %s", SDL_GetError());
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
@@ -3011,27 +3054,32 @@ void video_run(const char* title) {
             // F12: the next frame's GX commands to a file (debugging, as WIIKIT_GXTRACE)
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat)
                 gx_trace_next_frame();
+            // F1: the settings page over the paused game, and away again. Esc closes it too.
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && settings_page.input &&
+                (e.key.scancode == SDL_SCANCODE_F1 ||
+                 (e.key.scancode == SDL_SCANCODE_ESCAPE && settings_state != Settings::Closed))) {
+                if (settings_state == Settings::Closed) open_settings();
+                else { settings_page.input(SETTINGS_BACK, 0); close_settings(); }
+                continue;
+            }
             // Esc: the port's menu in place of the Wii's Home Button menu.
             // While it is open the renderer stops, and the game with it as
             // soon as its FIFO record queue is full.
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE && !e.key.repeat) {
-                const SDL_MessageBoxButtonData buttons[] = {
+                std::vector<SDL_MessageBoxButtonData> buttons = {
                     {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Resume"},
-                    {0, 1, "Quit"}
+                    {0, 1, "Quit"}};
 #ifdef _WIN32
-                    , {0, 2, "Controls..."}
+                if (paint_overlay || current_difficulty) buttons.push_back({0, 2, "Controls..."});
 #endif
-                    , {0, 3, "Difficulty..."}
-                };
+                if (settings_page.input) buttons.push_back({0, 4, "Graphics..."});
+                if (current_difficulty) buttons.push_back({0, 3, "Difficulty..."});
                 SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, win, base_title.c_str(), "Paused.",
-                                          2, buttons, nullptr};
-#ifdef _WIN32
-                if (paint_overlay) box.numbuttons = 3;
-#endif
-                if (current_difficulty) box.numbuttons=static_cast<int>(std::size(buttons));
+                                          static_cast<int>(buttons.size()), buttons.data(), nullptr};
                 int choice = 0;
                 SDL_SetWindowRelativeMouseMode(win, false);
                 if (SDL_ShowMessageBox(&box, &choice) && choice == 1) quit = true;
+                if (choice == 4) open_settings();
                 if (choice==3 && current_difficulty && choose_difficulty) {
                     const SDL_MessageBoxButtonData modes[]={{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,-1,"Cancel"},
                         {0,0,mode_names[0]},{0,1,mode_names[1]},{0,2,mode_names[2]}};
@@ -3057,6 +3105,7 @@ void video_run(const char* title) {
             if (paint_overlay)
                 rt_log("video: %llu moving frame pairs, %llu interpolated presentations", (unsigned long long)moving_scenes,
                        (unsigned long long)extra_presents);
+            if (repeated_presents) rt_log("video: %llu still pictures shown again", (unsigned long long)repeated_presents);
             if (reduced_frames) rt_log("video: %llu native frames processed between full-resolution presentations",
                                       (unsigned long long)reduced_frames);
             rt_log("video: %llu frames, %llu presents, %llu draws, %llu programs (%llu linked, %llu from the shader cache)",
@@ -3069,7 +3118,7 @@ void video_run(const char* title) {
         }
         update_pad();
         {
-            bool rel = want_relative && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+            bool rel = want_relative && settings_state == Settings::Closed && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
             if (rel != SDL_GetWindowRelativeMouseMode(win)) SDL_SetWindowRelativeMouseMode(win, rel);
             float dx = 0, dy = 0;
             SDL_GetRelativeMouseState(&dx, &dy);
@@ -3078,7 +3127,12 @@ void video_run(const char* title) {
                 motion_x += dx; motion_y += dy;
             }
         }
-        if (now - t_title >= std::chrono::seconds(1)) {
+        if (settings_state != Settings::Closed) {
+            // Behind the settings page the counters keep their last reading, and start afresh after it.
+            t_title = now;
+            frames_then = cnt.frames;
+            presents_then = cnt.presents; extras_then = extra_presents; counter_swaps_then = counter_only_swaps;
+        } else if (now - t_title >= std::chrono::seconds(1)) {
             double s = std::chrono::duration<double>(now - t_title).count();
             const double fps = double((cnt.presents - presents_then) - (counter_only_swaps - counter_swaps_then)) / s;
             measured_fps = std::lround(fps);
@@ -3103,10 +3157,21 @@ void video_run(const char* title) {
             t_title = now;
         }
         warm_poll();
+        // The page opens between two frames, so that a change it applies meets no half-drawn picture.
+        // A game that draws nothing just now (loading) does not keep it waiting.
+        static Chunk held;
+        static size_t held_from = 0;
+        static bool holding = false;
+        if (settings_state == Settings::Opening && now - settings_asked > std::chrono::milliseconds(250)) frame_reached = true;
         bool busy = false;
-        for (int k = 0; k < 16; ++k) {
+        for (int k = 0; k < 16 && settings_state != Settings::Open && !frame_reached; ++k) {
             Chunk c;
-            {
+            size_t from = 0;
+            if (holding) {
+                c = std::move(held);
+                from = held_from;
+                holding = false;
+            } else {
                 std::lock_guard<std::mutex> lk(qmx);
                 if (q.empty()) break;
                 c = std::move(q.front());
@@ -3114,8 +3179,16 @@ void video_run(const char* title) {
             }
             if (c.readback) { if (c.copy) copy_readback(c.copy); else efb_readback(); busy = true; continue; }
             auto te = Clock::now();
-            exec(c.data);
+            const size_t stopped = exec(c.data, from, settings_state == Settings::Opening);
             if (g_vperf_on) g_vperf.draw += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - te).count();
+            busy = true;
+            if (stopped < c.data.size()) {
+                // The rest of this record belongs to the next frame. It waits with the game.
+                held = std::move(c);
+                held_from = stopped;
+                holding = true;
+                break;
+            }
             {
                 std::lock_guard<std::mutex> lk(qmx);
                 q_frames -= c.frames;
@@ -3123,8 +3196,44 @@ void video_run(const char* title) {
                 if (spare.size() < 16) spare.push_back(std::move(c.data));
             }
             q_space.notify_all();
-            busy = true;
             if (retraces.load() != seen) break;
+        }
+        if (settings_state == Settings::Opening && frame_reached) {
+            settings_state = Settings::Open;
+            settings_wide = graphics.active.widescreen;
+            redraw_window = true;
+        }
+        frame_reached = false;
+        if (settings_state == Settings::Open) {
+            update_graphics();                       // what the page applies, and a resized window
+            // The page's own pad: a press counts once it follows a release, and a held direction repeats.
+            static uint16_t down = 0xffff;
+            static Clock::time_point repeat_at{};
+            if (settings_fresh) { down = 0xffff; settings_fresh = false; }
+            const auto& s = host_classic;
+            uint16_t bits = 0;
+            if ((s.buttons & CL_UP) || s.ly > .5f) bits |= SETTINGS_UP;
+            if ((s.buttons & CL_DOWN) || s.ly < -.5f) bits |= SETTINGS_DOWN;
+            if ((s.buttons & CL_LEFT) || s.lx < -.5f) bits |= SETTINGS_LEFT;
+            if ((s.buttons & CL_RIGHT) || s.lx > .5f) bits |= SETTINGS_RIGHT;
+            if (s.buttons & CL_A) bits |= SETTINGS_ACCEPT;
+            if (s.buttons & CL_B) bits |= SETTINGS_BACK;
+            constexpr uint16_t directions = SETTINGS_UP | SETTINGS_DOWN | SETTINGS_LEFT | SETTINGS_RIGHT;
+            const uint16_t pressed = bits & ~down;
+            uint16_t repeating = pressed;
+            if (pressed & directions) repeat_at = now + std::chrono::milliseconds(400);
+            else if ((bits & directions) && now >= repeat_at) {
+                repeating |= bits & directions;
+                repeat_at = now + std::chrono::milliseconds(90);
+            }
+            down = bits;
+            if (!settings_page.input(pressed, repeating)) close_settings();
+            const uint32_t field = retraces.load();
+            const bool tick = field != seen;
+            if (tick) { cnt.scanouts++; seen = field; }
+            present(tick, false);
+            SDL_WaitSemaphoreTimeout(wake, 5);
+            continue;
         }
         uint32_t r = retraces.load();
         const bool native_tick = r != seen;
@@ -3148,6 +3257,21 @@ void video_run(const char* title) {
         const bool due = display_now >= next_present;
         const bool fixed_rate = rate > 0 || rate == -1;
         const bool dump_due = native_tick && opt.dump_dir && cnt.scanouts % opt.dump_every == 0;
+        // A still picture keeps a fixed target's cadence: the newest frame is shown again at the
+        // target's interval, while a whole interval remains before the next real frame. A target
+        // that is no multiple of the game's rate stays below itself: 144 shows 120 pictures.
+        static Clock::time_point real_shown{};
+        static int repeats = 0;
+        const double target_period = fixed_rate ? 1.0 / (rate == -1 ? refresh : (float)rate) : 0;
+        const auto next_repeat = [&] {
+            return real_shown + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(target_period * (repeats + 1)));
+        };
+        const auto repeat_fits = [&] {
+            return fixed_rate && !moving && real_shown != Clock::time_point{} && display_now >= catch_up_until &&
+                   (repeats + 2) * target_period <= 1.02 * field_ns.load(std::memory_order_relaxed) / 1e9 &&
+                   !(SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+        };
+        const bool repeat = !native_tick && !scanout_changed && repeat_fits() && display_now >= next_repeat();
         // On an overloaded GPU, a window swap can stall the host for an
         // entire PAL field. Service queued real frames ahead of extra swaps.
         // Keep presenting at least every other field while catching up.
@@ -3162,17 +3286,20 @@ void video_run(const char* title) {
             if (q_frames > (settled ? 1 : 0)) continue;
         }
         const bool wants_present = (can_generate ? due : native_tick || scanout_changed) || (moving && due && remaining <= 0);
-        if ((wants_present && (!fixed_rate || due)) || dump_due) {
+        if ((wants_present && (!fixed_rate || due)) || dump_due || repeat) {
             auto tp = Clock::now();
             const auto swaps_before = cnt.presents;
             const auto before = extra_presents;
-            present(native_tick, can_generate || (moving && remaining <= 0));
+            const bool again = repeat && !wants_present && !dump_due;
+            present(native_tick, can_generate || (moving && remaining <= 0), again);
+            if (again) { ++repeats; ++repeated_presents; }
+            else if (swaps_before != cnt.presents && before == extra_presents) { real_shown = tp; repeats = 0; }
             if (before != extra_presents) {
                 last_extra = Clock::now();
                 const double elapsed = std::chrono::duration<double>(last_extra - tp).count();
                 extra_seconds = std::clamp(std::max(elapsed, .8 * estimated + .2 * elapsed), .00025, .060);
             }
-            if (fixed_rate && (moving || swaps_before != cnt.presents)) {
+            if (fixed_rate && !again && (moving || swaps_before != cnt.presents)) {
                 // A real frame shown between moving scenes counts toward the same target.
                 const double seconds = 1.0 / (rate == -1 ? refresh : (float)rate);
                 const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
@@ -3185,7 +3312,8 @@ void video_run(const char* title) {
         if (!busy) {
             const auto now = Clock::now();
             if (can_generate && rate == -2) continue;
-            int timeout = can_generate ? (int)std::ceil(std::chrono::duration<double, std::milli>(next_present - now).count()) : 5;
+            int timeout = can_generate ? (int)std::ceil(std::chrono::duration<double, std::milli>(next_present - now).count())
+                        : repeat_fits() ? (int)std::ceil(std::chrono::duration<double, std::milli>(next_repeat() - now).count()) : 5;
             SDL_WaitSemaphoreTimeout(wake, std::clamp(timeout, 0, 5));
         }
     }

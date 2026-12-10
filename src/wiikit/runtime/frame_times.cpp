@@ -37,6 +37,7 @@ void record_frame_time(FrameEvent event, uint64_t frame, bool enabled) {
         std::fprintf(trace, "%.4f,%llu,%s\n", now, static_cast<unsigned long long>(frame),
                      game    ? "game"
                      : extra ? "interpolated"
+                     : event == FrameEvent::Repeat ? "repeat"
                              : "present");
         if (game && frame % 40 == 0)
             std::fflush(trace);

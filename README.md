@@ -53,7 +53,7 @@ Choose your language and press **Play**. The installed game can run offline. Sav
 - If the build stops, open **Build & updates → Open Log**. In an installed copy, **Update Game** retries the build. If first setup never finished, use **Choose RVZ…** and select the same folder.
 - If setup says a folder’s path is too long, or that it could not find part of a path, move the game folder nearer the drive root, such as `C:\Games`, and set it up again.
 - If a save is missing, check the installation mode and memory-card location below.
-- If 3D scenes run at about half the frame rate of menus, the graphics card is falling behind. Choose a lower resolution or antialiasing level in **Options → Graphics…**.
+- If 3D scenes run at about 30 frames per second, the graphics card is falling behind. Press **F1** and choose a lower resolution or antialiasing level.
 - If a scene misbehaves, the disc’s original 50 Hz mode may get you past it. Close the game and open `graphics.cfg` with Notepad. It is in your [player data folder](#saves-and-removal), or in `recompdata` for RecompLauncher. Add the line `sixty_hz 0` at the end and save. If the file is missing, apply a change in **Options → Graphics…** first. Delete the line to return to 60 Hz, and please report the scene.
 
 ### Updating
@@ -71,14 +71,14 @@ With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`
 
 ## Graphics
 
-Open **Options → Graphics…** at the title screen or in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply.
+Press **F1** during play to open the graphics settings over the paused game, or choose **Esc → Graphics**. The same page is under **Options → Graphics…** at the title screen and in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply and **B** to go back.
 
 The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per second and plays at the same speed as in the disc’s 50 Hz mode.
 
-- **Frame rate** adds interpolated frames to moving 3D scenes, up to the chosen rate. Menus, movies and other 2D screens stay at 60 frames per second.
+- **Frame rate** adds interpolated frames up to the chosen rate, in 3D scenes and on menus, the map and other 2D screens. When nothing on screen moves, the finished picture is shown again to keep the pace steady. Movies play at their encoded rate.
 - **Render scale** offers 100%, 150% and 200% per dimension. The menu shows internal and output dimensions and lets you choose area averaging or bilinear downsampling.
 - **Antialiasing** offers up to 8× MSAA at supported resolutions. If the GPU cannot allocate the selected targets, the game uses a lower sample count. Anisotropic filtering reaches 16× on supported hardware.
-- **Frame-time graph** shows game-frame intervals in green and interpolated presentation intervals in amber. The FPS counter includes interpolated presentations.
+- **Frame-time graph** shows game-frame intervals in green and interpolated presentation intervals in amber. The FPS counter counts every picture shown, including interpolated and repeated ones.
 - **HDR output** uses the display’s HDR mode. Enable HDR in Windows, choose **Auto** in the game and use **Paper white** for ordinary surfaces and text. **Peak brightness** sets the ceiling for luminous effects.
 
 ## Controls
@@ -90,6 +90,8 @@ The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per se
 | GameCube A / confirm | Enter | East face button by default |
 | GameCube B / back | Backspace | South face button by default |
 | Start | Tab | Start or Options |
+
+During play, **Esc** pauses the game and offers Resume, Quit, Controls, Graphics and Difficulty. **F1** opens the graphics settings, and **F11** or **Alt+Enter** switches fullscreen.
 
 Choose **Controls → Edit bindings…** in the launcher after setup, or **Esc → Controls** during play. Select **Keyboard and mouse** or **Controller**, choose a GameCube control, click **Bind** and press the input you want. For a stick direction, move the stick that way. **Add** keeps an alternate binding, **Clear** removes the row’s bindings, and **Save** applies your changes.
 
@@ -122,7 +124,7 @@ name=Example Icons
 
 ## Known limitations
 
-Physical Windows testing covered setup, upgrades, the first battle and X’s Charge Shot. A complete Windows campaign playthrough, hands-on controller testing, moving between physical HDR and SDR monitors, and optional postgame completion remain open. The 60 Hz video mode has been checked from the title screen through the opening and the first battle; longer play in it remains open. If a scene misbehaves, the disc’s [original 50 Hz mode](#if-something-goes-wrong) remains available.
+Physical Windows testing covered setup, upgrades, the first battle and X’s Charge Shot. A complete Windows campaign playthrough, hands-on controller testing, moving between physical HDR and SDR monitors, and optional postgame completion remain open. The 60 Hz video mode has been checked from the title screen through the opening and the first battle; longer play in it remains open. Interpolated frames on 2D screens have been checked on the title screen, dialogue, the Camp menu, the map, the first battle and its results screen; other screens remain open. If a scene misbehaves, the disc’s [original 50 Hz mode](#if-something-goes-wrong) remains available.
 
 ## Building from source
 

@@ -69,7 +69,8 @@ void save_file(const fs::path& path, const std::string& original, const std::str
 }
 const char* const mouse_names[] = {"Mouse Left", "Mouse Middle", "Mouse Right", "Mouse X1", "Mouse X2"};
 bool available_key(SDL_Scancode s) {
-    return s != SDL_SCANCODE_UNKNOWN && s != SDL_SCANCODE_ESCAPE && s != SDL_SCANCODE_F11 && s != SDL_SCANCODE_F12;
+    return s != SDL_SCANCODE_UNKNOWN && s != SDL_SCANCODE_ESCAPE && s != SDL_SCANCODE_F1 && s != SDL_SCANCODE_F11 &&
+           s != SDL_SCANCODE_F12;
 }
 std::string key_label(const std::string& name) {
     if (name.starts_with("Scancode ")) {

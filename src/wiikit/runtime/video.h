@@ -122,6 +122,16 @@ struct PictureSize {
 // Input and output picture excluding letterbox bars, in physical pixels.
 PictureSize video_picture_size(const GraphicsSettings& draft);
 void video_apply_graphics(GraphicsSettings settings);
+// A settings page over the paused game. F1 opens it at any time, and so does the pause box; F1,
+// Esc or the page itself close it. The game paints it with its overlay. open: called on the
+// window's thread; false while the game shows the page itself. input: the page's presses, new
+// ones and those that repeat while held; false once the page has closed.
+enum : uint16_t { SETTINGS_UP = 1, SETTINGS_DOWN = 2, SETTINGS_LEFT = 4, SETTINGS_RIGHT = 8, SETTINGS_ACCEPT = 16, SETTINGS_BACK = 32 };
+struct SettingsPage {
+    bool (*open)() = nullptr;
+    bool (*input)(uint16_t pressed, uint16_t repeating) = nullptr;
+};
+void video_install_settings_page(SettingsPage page);
 enum { INPUT_MODE_AUTO, INPUT_MODE_PAD, INPUT_MODE_KEYBOARD };
 void video_configure(const VideoOptions& o);
 // The host's input as a Wii Remote (read by wpad.cpp): WPAD core button

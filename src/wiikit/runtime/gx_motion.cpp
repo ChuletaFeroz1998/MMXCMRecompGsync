@@ -33,10 +33,14 @@ float displacement(const GxPose& a, const GxPose& b) {
 GxPose gx_capture_pose(const uint32_t* xf, uint8_t prim, uint8_t flags, uint64_t material,
                        const uint8_t* pieces, uint32_t count) {
     GxPose pose;
-    // Orthographic HUD, text and fullscreen movie planes follow the real game frame.
-    if (xf[0x1026] != 0 || !count) return pose;
+    if (!count) return pose;
+    // Orthographic planes (menus, the map, the HUD and its text) are posed as perspective geometry is,
+    // in the clip space the vertex shader produces. A plane matches only a plane.
+    const bool flat = xf[0x1026] != 0;
+    pose.flat = flat;
+    pose.material = material;
     uint64_t hash = 1469598103934665603ull;
-    hash_word(hash, prim | (uint32_t(flags) << 8)); hash_word(hash, count);
+    hash_word(hash, prim | (uint32_t(flags) << 8) | (flat ? 1u << 16 : 0)); hash_word(hash, count);
     hash_word(hash, material); hash_word(hash, material >> 32);
     const auto f = [&](int i) { return std::bit_cast<float>(xf[i]); };
     const float sx = f(0x101a) < 0 ? -1 : 1, sy = f(0x101b) < 0 ? -1 : 1;
@@ -54,10 +58,10 @@ GxPose gx_capture_pose(const uint32_t* xf, uint8_t prim, uint8_t flags, uint64_t
                 const int m = pm + 4 * r;
                 return vertex.pos[0] * f(m) + vertex.pos[1] * f(m+1) + vertex.pos[2] * f(m+2) + f(m+3);
             };
-            const float x = row(0), y = row(1), z = row(2), w = -z;
+            const float x = row(0), y = row(1), z = row(2), w = flat ? 1 : -z;
             const float depth = (w * f(0x101f) + (f(0x1024) * z + f(0x1025)) * f(0x101c)) / 16777216.0f;
-            pose.vertices[start + v] = {sx * (f(0x1020)*x + f(0x1021)*z),
-                                        sy * (f(0x1022)*y + f(0x1023)*z), 2*depth - w, w};
+            pose.vertices[start + v] = {sx * (f(0x1020)*x + (flat ? f(0x1021) : f(0x1021)*z)),
+                                        sy * (f(0x1022)*y + (flat ? f(0x1023) : f(0x1023)*z)), 2*depth - w, w};
             if (v == 0 || v == n/2 || v + 1 == n) {
                 hash_word(hash, std::bit_cast<uint32_t>(vertex.tc[0][0]));
                 hash_word(hash, std::bit_cast<uint32_t>(vertex.tc[0][1]));
@@ -68,16 +72,69 @@ GxPose gx_capture_pose(const uint32_t* xf, uint8_t prim, uint8_t flags, uint64_t
     return pose;
 }
 
+namespace {
+// Planes drawn one after another from the same textures are a line of text, or the pieces of one
+// panel. A letter also appears in other words, so such a run moves as a whole or not at all: it
+// matches only a run of the same planes in the same order.
+struct Run { size_t first, count; uint64_t planes; };
+std::vector<Run> runs_of(const std::vector<GxPose>& poses, std::vector<char>& member) {
+    std::vector<Run> runs;
+    member.assign(poses.size(), 0);
+    for (size_t i = 0; i < poses.size();) {
+        size_t j = i + 1;
+        if (poses[i].flat && !poses[i].vertices.empty())
+            while (j < poses.size() && poses[j].flat && !poses[j].vertices.empty() && poses[j].material == poses[i].material) ++j;
+        if (j - i >= 2) {
+            uint64_t planes = 1469598103934665603ull;
+            for (size_t k = i; k < j; ++k) {
+                hash_word(planes, uint32_t(poses[k].mesh)); hash_word(planes, uint32_t(poses[k].mesh >> 32));
+                member[k] = 1;
+            }
+            runs.push_back({i, j - i, planes});
+        }
+        i = j;
+    }
+    return runs;
+}
+}
+
 bool gx_match_poses(const std::vector<GxPose>& previous, std::vector<GxPose>& current) {
+    std::vector<char> previous_member, current_member;
+    const auto previous_runs = runs_of(previous, previous_member);
+    const auto current_runs = runs_of(current, current_member);
     std::unordered_multimap<uint64_t, size_t> candidates;
     for (size_t i = 0; i < previous.size(); ++i)
-        if (!previous[i].vertices.empty()) candidates.emplace(previous[i].mesh, i);
-    size_t perspective = 0, matched = 0;
-    bool moving = false;
-    for (auto& pose : current) {
-        pose.previous = -1;
+        if (!previous[i].vertices.empty() && !previous_member[i]) candidates.emplace(previous[i].mesh, i);
+    // Counted apart: the scene's geometry [0] and the planes over it [1].
+    size_t posed[2]{}, matched[2]{};
+    bool moving[2]{};
+    for (auto& pose : current) pose.previous = -1;
+    std::unordered_multimap<uint64_t, size_t> run_candidates;
+    for (size_t i = 0; i < previous_runs.size(); ++i) run_candidates.emplace(previous_runs[i].planes, i);
+    for (const Run& run : current_runs) {
+        auto [first, last] = run_candidates.equal_range(run.planes);
+        auto best = last;
+        float distance = 0.32f;
+        for (auto it = first; it != last; ++it) {
+            const Run& old = previous_runs[it->second];
+            if (old.count != run.count) continue;
+            float d = 0;
+            for (size_t k = 0; k < run.count && d < distance; ++k)
+                d = std::max(d, displacement(previous[old.first + k], current[run.first + k]));
+            if (d < distance) { best = it; distance = d; }
+        }
+        if (best == last) continue;
+        const Run& old = previous_runs[best->second];
+        for (size_t k = 0; k < run.count; ++k) current[run.first + k].previous = static_cast<int>(old.first + k);
+        run_candidates.erase(best);
+        matched[1] += run.count;
+        moving[1] |= distance > 0.00003f;
+    }
+    for (size_t index = 0; index < current.size(); ++index) {
+        auto& pose = current[index];
         if (pose.vertices.empty()) continue;
-        ++perspective;
+        ++posed[pose.flat];
+        if (current_member[index]) continue;
         auto [first, last] = candidates.equal_range(pose.mesh);
         auto best = last;
         float distance = 0.32f; // larger jumps snap, including teleports and cut cameras
@@ -88,10 +145,19 @@ bool gx_match_poses(const std::vector<GxPose>& previous, std::vector<GxPose>& cu
         if (best != last) {
             pose.previous = static_cast<int>(best->second);
             candidates.erase(best);
-            ++matched;
-            moving |= distance > 0.00003f;
+            ++matched[pose.flat];
+            moving[pose.flat] |= distance > 0.00003f;
         }
     }
-    // A different room or camera can reuse a handful of materials.
-    return moving && matched * 3 >= perspective;
+    // A different room or camera can reuse a handful of materials, and a different menu a handful
+    // of panels. Each kind moves only when most of it is found again; the other follows the game frame.
+    bool found[2], any = false;
+    for (int kind = 0; kind < 2; ++kind) {
+        found[kind] = matched[kind] * 3 >= posed[kind];
+        any |= found[kind] && moving[kind];
+    }
+    if (!any) return false;
+    for (auto& pose : current)
+        if (pose.previous >= 0 && !found[pose.flat]) pose.previous = -1;
+    return true;
 }
