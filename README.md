@@ -71,7 +71,7 @@ With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`
 
 ## Graphics
 
-Press **F1** during play to open the settings over the paused game, or choose **Esc → Graphics**. The page has the tabs **Display**, **Quality**, **Frame rate**, **HDR** and **Game**; your GameCube **L** and **R** bindings (the controller's shoulder buttons) move between them. Press your **A** binding to apply and **B** to go back. The **Game** tab changes the current campaign's difficulty and opens the bindings editor. The graphics tabs are also under **Options → Graphics…** at the title screen and in Camp.
+Press **F1** during play to open the settings over the paused game, or choose **Esc → Graphics**. The page has the tabs **Display**, **Quality**, **Frame rate**, **HDR** and **Game**; your GameCube **L** and **R** bindings (the controller's shoulder buttons) move between them. Press your **A** binding to apply and **B** to go back. The **Game** tab changes the current campaign's difficulty, sets the **Camera speed** (how fast the camera stick turns the view while exploring: Original, 1.5× or 2×) and opens the bindings editor. The graphics tabs are also under **Options → Graphics…** at the title screen and in Camp.
 
 The game runs in the European disc’s own 60 Hz mode. It draws 60 frames per second and plays at the same speed as in the disc’s 50 Hz mode.
 

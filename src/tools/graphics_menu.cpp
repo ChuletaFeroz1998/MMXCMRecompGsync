@@ -3,6 +3,7 @@
 #include "rt.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -14,7 +15,33 @@ constexpr uint32_t menu_pad = 0x80478580, menu_language = 0x804a3934;
 constexpr uint16_t up = 8, down = 4, left = 1, right = 2, accept = 0x100, back = 0x200;
 constexpr uint16_t previous_tab = 0x40, next_tab = 0x20;      // L and R
 PPCFunc title_original, title_options_original, camp_original, options_original;
-PPCFunc movie_original, camera_original, battle_camera_original, si_response_original;
+PPCFunc movie_original, camera_original, battle_camera_original, si_response_original, field_eye_original;
+
+// The field camera's task (eye) turns the view around the player by a fixed step for every frame the
+// camera stick is held: 0x111 of a 65536-unit circle, 1.5 degrees, or half that in the game's slow
+// case. A faster camera speed makes the rest of the turn here, before the task runs: the eye is moved
+// round the player and the task's own heading with it, so the task's following, wall and floor checks
+// start from a camera that is simply further round. The conditions are the task's own.
+void turn_field_camera(int percent) {
+    constexpr uint32_t eye = 0x803E7658, player = 0x803E75A0, pad = 0x80478580;
+    if (ld32(0x804A2070)) return;                                   // the task is switched off
+    const int state = static_cast<int8_t>(ld8(player));
+    if (state != 0 && state != 1) return;                           // the player is not walking the field
+    if (static_cast<int16_t>(ld16(pad + 0xC)) <= 4) return;         // the camera stick is at rest
+    const int heading = static_cast<int16_t>(ld16(pad + 0xE));
+    const int way = heading >= 0x2000 && heading <= 0x6000 ? -1 : heading <= -0x2000 && heading >= -0x6000 ? 1 : 0;
+    if (!way) return;
+    const int step = static_cast<int16_t>(ld16(pad + 8)) ? 0x88 : 0x111;
+    const int extra = way * step * (percent - 100) / 100;
+    const float px = as_f32(ld32(player + 0x10)), pz = as_f32(ld32(player + 0x18));
+    const float dx = px - as_f32(ld32(eye + 0x10)), dz = pz - as_f32(ld32(eye + 0x18));
+    const float distance = std::sqrt(dx * dx + dz * dz);
+    if (!(distance > 0.f) || !std::isfinite(distance)) return;
+    const float angle = std::atan2(dx, dz) + static_cast<float>(extra) * (6.2831853f / 65536.f);
+    st32(eye + 0x10, as_u32(px - distance * std::sin(angle)));
+    st32(eye + 0x18, as_u32(pz - distance * std::cos(angle)));
+    st16(eye + 0x2A, static_cast<uint16_t>(ld16(eye + 0x2A) + extra));
+}
 PPCFunc mode_question_original, archive_sync, end_task;
 GraphicsMenu menu, published;
 // The same page over a paused game, from F1 or the pause box. The window's thread owns it.
@@ -87,6 +114,7 @@ bool edit_page(GraphicsMenu& menu, bool& applied, uint16_t pressed, uint16_t rep
         case GraphicsRow::PaperWhite: draft.paper_white = cycle(draft.paper_white, paper_white_levels, step); break;
         case GraphicsRow::Peak: draft.peak_nits = cycle(draft.peak_nits, peak_levels, step); break;
         case GraphicsRow::Difficulty: menu.difficulty = cycle(menu.difficulty, std::array{0, 1, 2}, step); break;
+        case GraphicsRow::CameraSpeed: draft.camera_speed = cycle(draft.camera_speed, camera_speeds, step); break;
         case GraphicsRow::Controls: break;
         }
         applied = false;
@@ -282,6 +310,13 @@ void install_graphics_menu() {
             previous_room = room;
         }
         camera_original(c);
+    });
+    field_eye_original = ppc_hook("eye__FP7task_st", [](PPCContext& c) {
+        if (const int speed = video_graphics_status().active.camera_speed; speed > 100) turn_field_camera(speed);
+        field_eye_original(c);
+        static const bool trace = std::getenv("WIIKIT_GRAPHICS_TRACE");
+        static int frames = 0;
+        if (trace && ++frames % 30 == 0) rt_log("field-camera: heading=%d", static_cast<int16_t>(ld16(0x803E7658 + 0x2A)));
     });
     battle_camera_original = ppc_hook("b_camera_reset__Fv", [](PPCContext& c) {
         gx_break_frame_history();

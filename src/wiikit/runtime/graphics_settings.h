@@ -19,11 +19,14 @@ struct GraphicsSettings {
     int peak_nits = 0;     // 0 reads the display's peak
     int new_game_difficulty = 0;
     bool sixty_hz = true;  // the disc's own 60 Hz video mode, entered as the game starts; false is the 50 Hz fallback, with no menu entry
+    int camera_speed = 100; // percent of the game's own turning speed for the field camera
     bool operator==(const GraphicsSettings&) const = default;
 };
 
 inline constexpr std::array anisotropy_levels{1, 2, 4, 8, 16};
 inline constexpr std::array render_percentages{0, 100, 150, 200};
+inline constexpr std::array camera_speeds{100, 150, 200};
+inline bool valid_camera_speed(int value) { return value == 100 || value == 150 || value == 200; }
 inline constexpr std::array msaa_levels{0, 2, 4, 8};
 inline constexpr std::array paper_white_levels{80, 100, 120, 160, 200, 250, 300, 400};
 inline constexpr std::array peak_levels{0, 400, 600, 800, 1000, 1200, 1500, 2000, 4000};
@@ -46,7 +49,7 @@ inline bool valid_settings(const GraphicsSettings& s) {
             (s.height >= 480 && s.height <= 7680 && s.height % 480 == 0)) &&
            s.anisotropy == supported_anisotropy(s.anisotropy) &&
            valid_percentage(s.supersampling) &&
-           s.new_game_difficulty >= 0 && s.new_game_difficulty <= 2 &&
+           s.new_game_difficulty >= 0 && s.new_game_difficulty <= 2 && valid_camera_speed(s.camera_speed) &&
            s.paper_white >= 80 && s.paper_white <= 400 && (s.peak_nits == 0 || (s.peak_nits >= 400 && s.peak_nits <= 10000)) &&
            (s.samples == 0 || s.samples == 2 || s.samples == 4 || s.samples == 8) &&
            (s.rate == 0 || s.rate == 60 || s.rate == 120 || s.rate == 144 || s.rate == -1 || s.rate == -2);
@@ -78,6 +81,7 @@ inline GraphicsSettings read_graphics_settings(std::istream& input) {
         if (key == "paper_white" && value >= 80 && value <= 400) s.paper_white = value;
         if (key == "peak_nits" && (value == 0 || (value >= 400 && value <= 10000))) s.peak_nits = value;
         if (key == "sixty_hz" && (value == 0 || value == 1)) s.sixty_hz = value != 0;
+        if (key == "camera_speed" && valid_camera_speed(value)) s.camera_speed = value;
     }
     return s;
 }
@@ -86,7 +90,7 @@ inline std::string graphics_settings_text(const GraphicsSettings& s) {
     std::string text = "MMXCM-graphics-v1\n" + std::to_string(s.height) + " " +
                        std::to_string(s.samples) + " " + std::to_string(s.rate) + "\n";
     if (s.widescreen || s.vsync || s.show_fps || s.anisotropy > 1 || s.supersampling || s.linear_downsample || s.show_frame_times ||
-        s.hdr || s.paper_white != 200 || s.peak_nits || s.new_game_difficulty || !s.sixty_hz)
+        s.hdr || s.paper_white != 200 || s.peak_nits || s.new_game_difficulty || !s.sixty_hz || s.camera_speed != 100)
         text += std::to_string(s.widescreen) + " " + std::to_string(s.vsync) + " " + std::to_string(s.show_fps) + "\n";
     if (s.anisotropy > 1) text += "anisotropy " + std::to_string(s.anisotropy) + "\n";
     if (s.supersampling) text += "supersampling " + std::to_string(s.supersampling) + "\n";
@@ -97,5 +101,6 @@ inline std::string graphics_settings_text(const GraphicsSettings& s) {
     if (s.peak_nits) text += "peak_nits " + std::to_string(s.peak_nits) + "\n";
     if (s.new_game_difficulty) text += "new_game_difficulty " + std::to_string(s.new_game_difficulty) + "\n";
     if (!s.sixty_hz) text += "sixty_hz 0\n";
+    if (s.camera_speed != 100) text += "camera_speed " + std::to_string(s.camera_speed) + "\n";
     return text;
 }
