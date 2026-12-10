@@ -67,6 +67,7 @@ void gx_break_frame_history();                // presentation marker in GX FIFO 
 bool video_submit(std::vector<uint8_t>& rec, int frames, int wait_ms = -1);
 void video_set_xfb(uint32_t top_field_addr); // VI: the XFB being scanned out (physical)
 void video_retrace(int64_t period_ns);       // VI: a vertical retrace at the programmed field period
+double video_field_rate();                  // the game's fields per second, from that period
 void video_set_lines(uint32_t lines);        // VI: lines of picture scanned out (of 480 for NTSC)
 // The EFB as the CPU reads it (GXPeekARGB, GXPeekZ at 0xC8000000): once
 // everything submitted so far is drawn, the EFB read back at its native

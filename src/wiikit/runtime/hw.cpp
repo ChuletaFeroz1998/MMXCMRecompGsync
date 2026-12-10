@@ -407,10 +407,7 @@ uint32_t ipl_cmd = 0;
 int ipl_cursor = 0;
 std::string uart_line;
 
-void sram_init(uint8_t language) {
-    std::memset(sram, 0, sizeof sram);
-    sram[0x12] = language;                          // the SDK reads this byte in OSGetLanguage
-    sram[0x13] = 0x2C;                               // flags as Dolphin's default: sound stereo, etc.
+void sram_checksum() {
     uint16_t sum = 0, inv = 0;
     for (int i = 0x0C; i < 0x14; i += 2) {
         uint16_t w = (uint16_t)(sram[i] << 8 | sram[i + 1]);
@@ -418,6 +415,13 @@ void sram_init(uint8_t language) {
         inv += (uint16_t)~w;
     }
     sram[0] = sum >> 8; sram[1] = (uint8_t)sum; sram[2] = inv >> 8; sram[3] = (uint8_t)inv;
+}
+
+void sram_init(uint8_t language) {
+    std::memset(sram, 0, sizeof sram);
+    sram[0x12] = language;                          // the SDK reads this byte in OSGetLanguage
+    sram[0x13] = 0x2C;                               // flags as Dolphin's default: sound stereo, etc.
+    sram_checksum();
 }
 
 uint32_t rtc_now() {
@@ -1137,6 +1141,12 @@ void hw_init(uint8_t sram_language) {
     });
     if (g_gamecube) aram.assign(0x01000000, 0);
     vi_frame_tb = os_tb_now();
+}
+
+void hw_set_eurgb60(bool on) {
+    std::lock_guard<std::recursive_mutex> lk(g_hw);
+    sram[0x11] = on ? sram[0x11] | 0x40 : sram[0x11] & ~0x40;   // the video mode byte's 60 Hz bit
+    sram_checksum();
 }
 
 void hw_attach_card(const char* path, bool japanese) {

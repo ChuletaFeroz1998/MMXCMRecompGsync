@@ -82,6 +82,9 @@ void hw_run_locked(const std::function<void()>& fn);   // run fn holding the har
 // ---- the hardware (hw.cpp) -----------------------------------------------------------
 void hw_init(uint8_t sram_language = 0);
 void hw_attach_card(const char* path, bool japanese);
+// A PAL GameCube's SRAM remembers that its player chose 60 Hz (OSGetEuRgb60Mode).
+// Set before the game starts: a game that supports the mode then offers it.
+void hw_set_eurgb60(bool on);
 // Direct Joybus transactions on a GameCube port. A physical controller on
 // that port takes precedence. Return the reply length, or zero for no reply.
 using SITransfer = size_t (*)(std::span<const uint8_t>, std::span<uint8_t>);

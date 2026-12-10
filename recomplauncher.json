@@ -21,15 +21,15 @@
     "label": "Download build tools and build the game from your disc",
     "keeps_copy": true,
     "done": [
-      "{data}/Installations/fe2f83d5735febac/GXRP08/ready",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/native/wiiboot.exe",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/native/SDL3.dll",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/extract/sys/main.dol",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/generated/symbols.tsv",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/extract/files/data/rkrpg_1.fst",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/dsp_coef.bin",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/font_western.bin",
-      "{data}/Installations/fe2f83d5735febac/GXRP08/fonts/font_japanese.bin"
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/ready",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/native/wiiboot.exe",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/native/SDL3.dll",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/extract/sys/main.dol",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/generated/symbols.tsv",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/extract/files/data/rkrpg_1.fst",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/fonts/dsp_coef.bin",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/fonts/font_western.bin",
+      "{data}/Installations/7eb4ea7a61e161eb/GXRP08/fonts/font_japanese.bin"
     ]
   },
   "saves": ["{data}/Memory Cards/GXRP08.raw", "{data}/keys.txt", "{data}/graphics.cfg"],
@@ -62,6 +62,18 @@
         {"label": "Automatic", "args": []},
         {"label": "Windowed", "args": ["--windowed"]},
         {"label": "Fullscreen", "args": ["--fullscreen"]}
+      ]
+    },
+    {
+      "id": "video",
+      "label": "Video mode",
+      "group": "Display",
+      "help": "The European disc plays at 50 Hz. 60 Hz is its own optional mode, and takes effect when the game starts.",
+      "in": "args",
+      "choices": [
+        {"label": "In-game setting", "args": []},
+        {"label": "50 Hz", "args": ["--video-mode=50"]},
+        {"label": "60 Hz", "args": ["--video-mode=60"]}
       ]
     },
     {

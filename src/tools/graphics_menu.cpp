@@ -10,10 +10,11 @@
 namespace {
 // GXRP08 revision 0. Both parents use this input structure before calling
 // subwin_config_menu; the title parent, in particular, handles B itself.
-constexpr uint32_t menu_pad = 0x80478580, menu_language = 0x804a3934;
+constexpr uint32_t menu_pad = 0x80478580, menu_language = 0x804a3934, menu_sixty_hz = 0x804a3938;
 constexpr uint16_t up = 8, down = 4, left = 1, right = 2, accept = 0x100, back = 0x200;
 PPCFunc title_original, title_options_original, camp_original, options_original;
 PPCFunc movie_original, camera_original, battle_camera_original, si_response_original;
+PPCFunc mode_question_original, archive_sync, end_task;
 GraphicsMenu menu, published;
 std::mutex publish_mutex;
 uint32_t owner = 0;
@@ -59,19 +60,20 @@ void edit_page() {
         }
         if (menu.row == 2)
             menu.draft.rate = cycle(menu.draft.rate, std::array{0, 60, 120, 144, -1, -2}, step);
-        if (menu.row == 3) menu.draft.widescreen = !menu.draft.widescreen;
-        if (menu.row == 4) menu.draft.vsync = !menu.draft.vsync;
-        if (menu.row == 5) menu.draft.show_fps = !menu.draft.show_fps;
-        if (menu.row == 6) {
+        if (menu.row == 3) menu.draft.sixty_hz = !menu.draft.sixty_hz;
+        if (menu.row == 4) menu.draft.widescreen = !menu.draft.widescreen;
+        if (menu.row == 5) menu.draft.vsync = !menu.draft.vsync;
+        if (menu.row == 6) menu.draft.show_fps = !menu.draft.show_fps;
+        if (menu.row == 7) {
             do { menu.draft.anisotropy = cycle(menu.draft.anisotropy, anisotropy_levels, step); }
             while (menu.draft.anisotropy > status.max_anisotropy);
         }
-        if (menu.row == 7) menu.draft.supersampling = cycle(menu.draft.supersampling, render_percentages, step);
-        if (menu.row == 8) menu.draft.linear_downsample = !menu.draft.linear_downsample;
-        if (menu.row == 9) menu.draft.show_frame_times = !menu.draft.show_frame_times;
-        if (menu.row == 10) menu.draft.hdr = !menu.draft.hdr;
-        if (menu.row == 11) menu.draft.paper_white = cycle(menu.draft.paper_white, paper_white_levels, step);
-        if (menu.row == 12) menu.draft.peak_nits = cycle(menu.draft.peak_nits, peak_levels, step);
+        if (menu.row == 8) menu.draft.supersampling = cycle(menu.draft.supersampling, render_percentages, step);
+        if (menu.row == 9) menu.draft.linear_downsample = !menu.draft.linear_downsample;
+        if (menu.row == 10) menu.draft.show_frame_times = !menu.draft.show_frame_times;
+        if (menu.row == 11) menu.draft.hdr = !menu.draft.hdr;
+        if (menu.row == 12) menu.draft.paper_white = cycle(menu.draft.paper_white, paper_white_levels, step);
+        if (menu.row == 13) menu.draft.peak_nits = cycle(menu.draft.peak_nits, peak_levels, step);
         applied = false;
         menu.result = GraphicsResult::Ready;
     } else if ((pressed & accept) && status.result != GraphicsResult::Applying) {
@@ -114,6 +116,9 @@ void options(PPCContext& c) {
     if (!interactive()) menu.page = GraphicsPage::Hidden;
     else if (menu.page == GraphicsPage::Hidden) menu.page = GraphicsPage::Options;
     menu.language = std::min(ld32(menu_language), 2u);
+    // The mode VI is scanning out. The game's own 60 Hz word lives with its
+    // saved settings, so a loaded save can hold the other mode's value.
+    menu.sixty_hz_now = video_field_rate() > 55;
 }
 
 void publish_menu() {
@@ -121,9 +126,9 @@ void publish_menu() {
     if (menu == published) return;
     published = menu;
     if (std::getenv("WIIKIT_GRAPHICS_TRACE"))
-        rt_log("graphics-menu: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d",
+        rt_log("graphics-menu: page=%d language=%d row=%d height=%d samples=%d rate=%d result=%d wide=%d vsync=%d fps=%d sixty_hz=%d running_60=%d game_60=%u",
                int(menu.page), menu.language, menu.row, menu.draft.height, menu.draft.samples, menu.draft.rate, int(menu.result),
-               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps);
+               menu.draft.widescreen, menu.draft.vsync, menu.draft.show_fps, menu.draft.sixty_hz, menu.sixty_hz_now, ld32(menu_sixty_hz));
 }
 
 bool handle_new_game_input(uint32_t task) {
@@ -157,6 +162,26 @@ bool handle_new_game_input(uint32_t task) {
     st32(task + 0x20, 0); // Keep the title's idle demo timer paused while choosing.
     publish_menu();
     return consume;
+}
+
+// GXRP08 revision 0. With the 60 Hz preference in SRAM the boot task asks
+// "Would you like to display in 60Hz mode?", Yes selected. The Graphics
+// setting has answered already: wait for the question's text archive as the
+// original does, run its own Yes step, then end the task as its last step
+// does. The screen stays as a boot without the question leaves it.
+void mode_question(PPCContext& c) {
+    const uint32_t task = c.r[3];
+    c.r[3] = 0;
+    archive_sync(c);
+    const bool loading = c.r[3] != 0;
+    c.r[3] = task;
+    if (loading) return;
+    st16(task + 0x28, 0);                // the cursor: Yes
+    st8(task + 0x18, 2);                 // the step that applies the answer
+    mode_question_original(c);
+    st32(ld32(task + 0xc) + 0x10, 1);    // the boot task goes on
+    c.r[3] = task;
+    end_task(c);
 }
 
 void parent(PPCContext& c, PPCFunc original) {
@@ -218,4 +243,12 @@ void install_graphics_menu() {
         }
     });
     video_install_graphics("Mega Man X Command Mission", paint_graphics_menu, game_prompt_atlas);
+    if (video_graphics_status().active.sixty_hz) {
+        // Generated code from before this hook asks the retail question.
+        hw_set_eurgb60(true);
+        const uint32_t sync = ppc_symbol("arc_sync__Fi"), end = ppc_symbol("kill_task__FP7task_st");
+        archive_sync = sync ? ppc_lookup(sync) : nullptr;
+        end_task = end ? ppc_lookup(end) : nullptr;
+        if (archive_sync && end_task) mode_question_original = ppc_hook("eurgb60_check__FP7task_st", mode_question);
+    }
 }

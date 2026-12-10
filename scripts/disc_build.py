@@ -199,7 +199,8 @@ def generate(extracted, region_dir, resources, release):
         raise ValueError(f"{release.game_id} did not generate the Treasure Radar upload hook")
     for name in ("salCallback", "dspResumeCallback", "salGetStartDelay", "config_option__FP7task_st",
                  "cockpit__FP7task_st", "subwin_config_menu__FP7task_st", "draw_movie__FP6cmd_st",
-                 "set_camera__FP6MATRIXf", "b_camera_reset__Fv", "SIGetResponse", "title__FP7task_st"):
+                 "set_camera__FP6MATRIXf", "b_camera_reset__Fv", "SIGetResponse", "title__FP7task_st",
+                 "eurgb60_check__FP7task_st"):
         if f"// {name}\nvoid orig_" not in hooks:
             raise ValueError(f"{release.game_id} did not generate the {name} hook")
     if not re.search(r"switch tables\s+\d+ resolved, 0 unresolved", (generated / "report.txt").read_text()):

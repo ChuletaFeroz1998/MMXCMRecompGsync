@@ -74,7 +74,13 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
         canvas.label(t.title, 21, 7, 438, 20);
         static constexpr const char* hdr_names[][3] = {{"HDR output","Paper white","Peak brightness"},{"Sortie HDR","Blanc de référence","Luminosité maximale"},{"HDR-Ausgabe","Referenzweiß","Spitzenhelligkeit"}};
         const auto& hdr=hdr_names[menu.language];
-        const char* names[] = {t.resolution, t.aa, t.rate, t.aspect, t.vsync, t.fps, t.anisotropy, t.scale, t.filter, t.frame_times,hdr[0],hdr[1],hdr[2]};
+        // The game enters its 50 Hz or 60 Hz mode once, as it starts.
+        static constexpr const char* mode_names[][2] = {
+            {"Video mode", "The video mode changes when the game next starts"},
+            {"Mode vidéo", "Le mode vidéo changera au prochain lancement du jeu"},
+            {"Videomodus", "Der Videomodus wechselt beim nächsten Spielstart"}};
+        const auto& mode = mode_names[menu.language];
+        const char* names[] = {t.resolution, t.aa, t.rate, mode[0], t.aspect, t.vsync, t.fps, t.anisotropy, t.scale, t.filter, t.frame_times,hdr[0],hdr[1],hdr[2]};
         const auto s = menu.draft;
         std::string values[] = {
             s.supersampling ? t.scale : s.height == 0 ? t.display : s.height == 480 ? t.original :
@@ -82,6 +88,7 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
             s.samples ? std::to_string(s.samples) + "× MSAA" : t.off,
             s.rate == 0 ? t.original : s.rate == -1 ? t.display : s.rate == -2 ? t.unlocked :
                 std::to_string(s.rate) + " fps",
+            s.sixty_hz ? "60 Hz" : "50 Hz",
             s.widescreen ? "16:9" : "4:3", s.vsync ? t.on : t.off, s.show_fps ? t.on : t.off,
             s.anisotropy > 1 ? std::to_string(s.anisotropy) + "×" : t.off,
             s.supersampling ? std::to_string(s.supersampling) + "%" : t.preset,
@@ -111,6 +118,8 @@ void draw_graphics_menu(const GraphicsMenu& menu, GraphicsCanvas& canvas) {
         case GraphicsResult::SaveFailed: result = t.save_failed; break;
         case GraphicsResult::Ready: break;
         }
+        if (s.sixty_hz != menu.sixty_hz_now && (menu.result == GraphicsResult::Ready || menu.result == GraphicsResult::Applied))
+            result = mode[1];
         const auto dims = video_picture_size(s);
         auto size = [](int w, int h) { return std::to_string(w) + "×" + std::to_string(h); };
         canvas.label(std::string(t.internal) + " " + size(dims.internal_w, dims.internal_h) + "     " +

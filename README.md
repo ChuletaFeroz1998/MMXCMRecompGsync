@@ -52,6 +52,7 @@ Choose your language and press **Play**. The installed game can run offline. Sav
 - If the disc is rejected, check its ID and revision and select your image again.
 - If the build stops, open **Build & updates → Open Log**. In an installed copy, **Update Game** retries the build. If first setup never finished, use **Choose RVZ…** and select the same folder.
 - If a save is missing, check the installation mode and memory-card location below.
+- If 3D scenes run at about half the frame rate of menus, the graphics card is falling behind. Choose a lower resolution or antialiasing level in **Options → Graphics…**.
 
 ### Updating
 
@@ -70,6 +71,8 @@ With the game and launcher closed, back up `Memory Cards\GXRP08.raw`, `keys.txt`
 
 Open **Options → Graphics…** at the title screen or in Camp. Choose a resolution, display rate, original 4:3 or widescreen 16:9, VSync, and an upper-right FPS display. Press your GameCube **A** binding to apply.
 
+- **Video mode** selects the European disc’s 50 Hz mode or its own 60 Hz mode. The game draws 50 frames per second at 50 Hz and 60 at 60 Hz, and plays at the same speed in both. A change takes effect the next time the game starts. At 50 Hz you can still hold **B** as the game starts to be asked, as on a console.
+- **Frame rate** adds interpolated frames to moving 3D scenes, up to the chosen rate. Menus, movies and other 2D screens stay at the video mode’s rate.
 - **Render scale** offers 100%, 150% and 200% per dimension. The menu shows internal and output dimensions and lets you choose area averaging or bilinear downsampling.
 - **Antialiasing** offers up to 8× MSAA at supported resolutions. If the GPU cannot allocate the selected targets, the game uses a lower sample count. Anisotropic filtering reaches 16× on supported hardware.
 - **Frame-time graph** shows game-frame intervals in green and interpolated presentation intervals in amber. The FPS counter includes interpolated presentations.

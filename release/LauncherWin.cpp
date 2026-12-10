@@ -26,7 +26,7 @@ namespace {
 fs::path source, data, root, region, previous, log_path, previous_installations, pending_disc;
 bool portable, standalone, managed;
 HWND main_window, status, action, languages, log_button, rebuild, choose_disc, check_update;
-HWND resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times, controls_button;
+HWND resolution, antialiasing, frame_rate, video_mode, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times, controls_button;
 HWND hdr_output, paper_white, peak_brightness, texture_packs_button, new_game_mode;
 HWND automatic_updates, change_folder, alternate_disc;
 HWND display_hint, game_hint, controls_hint;
@@ -373,6 +373,7 @@ int managed_play(const std::vector<std::wstring>& args) {
         else if (arg == L"--windowed") fullscreen = false;
         else if (arg == L"--aspect=16:9" || arg == L"--aspect=4:3") settings.widescreen = arg == L"--aspect=16:9";
         else if (arg == L"--vsync=on" || arg == L"--vsync=off") settings.vsync = arg == L"--vsync=on";
+        else if (arg == L"--video-mode=50" || arg == L"--video-mode=60") settings.sixty_hz = arg == L"--video-mode=60";
         else if (arg == L"--msaa=0" || arg == L"--msaa=2" || arg == L"--msaa=4" || arg == L"--msaa=8")
             settings.samples = arg.back() - L'0';
         else if (arg == L"--render-scale=100" || arg == L"--render-scale=150" || arg == L"--render-scale=200")
@@ -456,6 +457,7 @@ void read_graphics() {
     SendMessageW(render_scale, CB_SETCURSEL, index_of(render_scale, s.supersampling), 0);
     refresh_samples(s);
     SendMessageW(frame_rate, CB_SETCURSEL, index_of(frame_rate, s.rate), 0);
+    SendMessageW(video_mode, CB_SETCURSEL, index_of(video_mode, s.sixty_hz), 0);
     const int last = int(SendMessageW(anisotropy, CB_GETCOUNT, 0, 0)) - 1;
     const int level = index_of(anisotropy, s.anisotropy);
     SendMessageW(anisotropy, CB_SETCURSEL, level < 0 ? last : level, 0);
@@ -480,6 +482,7 @@ void save_graphics() {
     s.widescreen = checked(widescreen); s.vsync = checked(vsync); s.show_fps = checked(show_fps);
     s.anisotropy = selected(anisotropy); s.supersampling = selected(render_scale);
     s.show_frame_times = checked(frame_times);
+    s.sixty_hz = selected(video_mode) == 1;
     s.hdr = selected(hdr_output) == 1;
     s.paper_white = selected(paper_white); s.peak_nits = selected(peak_brightness);
     s.new_game_difficulty=selected(new_game_mode);
@@ -511,7 +514,7 @@ void refresh(const wchar_t* message = nullptr) {
     EnableMenuItem(options, 106, MF_BYCOMMAND | (idle && !current ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(options, 107, MF_BYCOMMAND | (idle && !managed ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(options, 105, MF_BYCOMMAND | (updates::automatic() ? MF_CHECKED : MF_UNCHECKED));
-    for (auto control : {languages, resolution, antialiasing, frame_rate, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times,
+    for (auto control : {languages, resolution, antialiasing, frame_rate, video_mode, anisotropy, render_scale, widescreen, vsync, show_fps, frame_times,
                          hdr_output,paper_white,peak_brightness,new_game_mode})
         EnableWindow(control, idle && !standalone);
     EnableWindow(log_button, !log_path.empty());
@@ -621,10 +624,14 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             for (int rate : {60, 120, 144})
                 item(frame_rate, rate, (std::to_wstring(rate) + L" fps").c_str());
             item(frame_rate, -2, L"Unlocked");
-            widescreen = view::checkbox(Page::Display, L"Widescreen (16:9)", 114, 376, 289, 245);
-            vsync = view::checkbox(Page::Display, L"VSync", 115, 657, 289, 260);
-            show_fps = view::checkbox(Page::Display, L"Show FPS", 116, 376, 334, 245);
-            frame_times = view::checkbox(Page::Display, L"Frame-time graph", 119, 657, 334, 260);
+            // The disc's own 60 Hz mode: the game enters it as it starts.
+            video_mode = view::field(Page::Display, L"Video mode", 125, 267);
+            item(video_mode, 0, L"50 Hz (original)");
+            item(video_mode, 1, L"60 Hz");
+            widescreen = view::checkbox(Page::Display, L"Widescreen (16:9)", 114, 376, 334, 245);
+            vsync = view::checkbox(Page::Display, L"VSync", 115, 657, 334, 260);
+            show_fps = view::checkbox(Page::Display, L"Show FPS", 116, 376, 379, 245);
+            frame_times = view::checkbox(Page::Display, L"Frame-time graph", 119, 657, 379, 260);
 
             render_scale = view::field(Page::Rendering, L"Render scale", 118, 177);
             for (int percent : render_percentages)
@@ -809,7 +816,7 @@ LRESULT CALLBACK window_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     write_setting(root.parent_path() / L"language.txt", std::to_string(SendMessageW(languages, CB_GETCURSEL, 0, 0)));
                 if (LOWORD(wp) == 111) SendMessageW(render_scale, CB_SETCURSEL, 0, 0);
                 if ((LOWORD(wp) >= 111 && LOWORD(wp) <= 113) || LOWORD(wp) == 117 || LOWORD(wp) == 118 ||
-                    (LOWORD(wp) >= 120 && LOWORD(wp) <= 122) || LOWORD(wp) == 124) save_graphics();
+                    (LOWORD(wp) >= 120 && LOWORD(wp) <= 122) || LOWORD(wp) == 124 || LOWORD(wp) == 125) save_graphics();
             }
             if (HIWORD(wp) == BN_CLICKED && ((LOWORD(wp) >= 114 && LOWORD(wp) <= 116) || LOWORD(wp) == 119) && !child && !standalone)
                 save_graphics();

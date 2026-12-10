@@ -53,6 +53,15 @@
 #define WIIKIT_APP_NAME "wiikit"
 #endif
 
+#ifdef _WIN32
+// On a laptop with two GPUs, the NVIDIA and AMD drivers give the faster one
+// to a program whose EXE exports these.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     if (argc == 3 && !std::strcmp(argv[1], "--configure-controls")) {

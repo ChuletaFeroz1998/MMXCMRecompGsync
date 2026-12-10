@@ -253,6 +253,7 @@ float previous_weight = 0;
 GLuint motion_vbo = 0;
 Clock::time_point scene_time;
 double source_interval = .020;
+float display_refresh = 60;
 uint64_t extra_presents = 0, moving_scenes = 0;
 Clock::time_point last_swap;
 std::unordered_map<std::string, GLuint> programs;       // by the registers that shape the code (gx_shader_key)
@@ -1537,10 +1538,18 @@ void use_native_target(bool native) {
     native_only_frame = native;
 }
 
+// The frame-rate target, or 0 when the game's own fields already meet it: its
+// 60 Hz mode with a 60 fps target presents as Original does.
+int extra_rate() {
+    const int rate = graphics.active.rate;
+    if (rate == 0 || rate == -2) return rate;
+    return (rate == -1 ? display_refresh : rate) <= video_field_rate() + .5 ? 0 : rate;
+}
+
 void choose_real_frame() {
     if (!paint_overlay) return;
     const bool expensive = native_only_frame ? alternate_efb.scale.above(1) || alternate_efb.samples : efb_scale.above(1) || ms_samples;
-    if (!expensive && !graphics.active.rate) return;
+    if (!expensive && !extra_rate()) return;
     const auto now = Clock::now();
     // q_frames includes the frame whose final command is being executed here.
     bool behind;
@@ -1559,7 +1568,7 @@ void choose_real_frame() {
 
 void finish_scene() {
     record_frame_time(FrameEvent::Game, cnt.frames, graphics.active.show_frame_times);
-    if (!graphics.active.rate || native_only_frame || Clock::now() < catch_up_until) return;
+    if (!extra_rate() || native_only_frame || Clock::now() < catch_up_until) return;
     const auto now = Clock::now();
     const double elapsed = std::chrono::duration<double>(now - scene_time).count();
     const bool continuity = display_scene.complete && !display_scene.cut;
@@ -1799,13 +1808,16 @@ namespace {
 // Where the picture sits in a window of w x h (pixels or window units): the
 // TV's screen, 4:3 or 16:9 as SYSCONF says, as large as the window allows and
 // centred; of its 480 lines (NTSC) VI scans the XFB out over its active ones,
-// centred too (360 for a game letterboxing 16:9 on a 4:3 screen).
+// centred too (360 for a game letterboxing 16:9 on a 4:3 screen). A field of
+// 448 lines or more is a whole picture kept inside a TV's overscan: it fills
+// the screen, so a PAL game's 60 Hz mode is framed as its 50 Hz mode is.
 struct Rect { float x, y, w, h; };
 Rect picture_rect(float w, float h, bool wide) {
     float aspect = screen_aspect(wide);
     float sw = w, sh = w / aspect;
     if (sh > h) { sh = h; sw = h * aspect; }
-    float ph = sh * (float)std::min<uint32_t>(vi_lines.load(), 480) / 480;
+    const uint32_t lines = vi_lines.load();
+    float ph = sh * (lines >= 448 ? 480.f : (float)lines) / 480;
     return {(w - sw) / 2, (h - ph) / 2, sw, ph};
 }
 
@@ -2823,7 +2835,15 @@ bool video_copy_read(uint32_t addr, int w, int h, std::vector<uint8_t>& rgba) {
     return true;
 }
 
-void video_set_xfb(uint32_t a) { xfb_addr.store(a); }
+// The game latches each finished frame from its retrace handler, often just
+// after the renderer has looked at that retrace. Wake the renderer so the
+// frame reaches the window in the same field.
+static std::atomic<bool> scanout_dirty{false};
+void video_set_xfb(uint32_t a) {
+    if (xfb_addr.exchange(a) == a) return;
+    scanout_dirty.store(true);
+    if (wake) SDL_SignalSemaphore(wake);
+}
 void video_set_lines(uint32_t n) { vi_lines.store(n); }
 std::atomic<bool> want_relative{false};
 std::mutex motion_mx;
@@ -2846,6 +2866,7 @@ ClassicState video_classic(int chan) {
 void video_set_rumble(int chan, bool on) {
     if (chan >= 0 && chan < 4) rumble_want[chan] = on;
 }
+double video_field_rate() { return 1e9 / field_ns.load(std::memory_order_relaxed); }
 void video_retrace(int64_t period_ns) {
     field_ns.store(period_ns, std::memory_order_relaxed);
     retraces.fetch_add(1);
@@ -2961,7 +2982,7 @@ void video_run(const char* title) {
     auto next_present = t0;
     auto last_extra = t0;
     double extra_seconds = .002;
-    float refresh = 60;
+    float& refresh = display_refresh;
     auto update_display_rate = [&] {
         if (const auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)); mode && mode->refresh_rate > 0)
             refresh = mode->refresh_rate;
@@ -3108,7 +3129,12 @@ void video_run(const char* title) {
         uint32_t r = retraces.load();
         const bool native_tick = r != seen;
         if (native_tick) { cnt.scanouts++; seen = r; }
-        const int rate = graphics.active.rate;
+        // A new scanout address is worth a swap only when it names a finished
+        // copy. Any other address shows the newest copy, paced by retraces.
+        const bool scanout_changed = scanout_dirty.exchange(false) && xfbs.contains(xfb_addr.load());
+        const int rate = extra_rate();
+        // A scene recorded for a target the game has since met has no use.
+        if (!rate && (recording_valid || display_scene.complete)) reset_scenes();
         const auto display_now = Clock::now();
         bool moving = rate && scene_moves && !(SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
         // Reserve the upcoming real frame's slot. Measure the cost of a complete
@@ -3127,10 +3153,15 @@ void video_run(const char* title) {
         // Keep presenting at least every other field while catching up.
         if (!dump_due && video_async_draw_done() &&
             display_now - last_swap < std::chrono::nanoseconds(2 * field_ns.load(std::memory_order_relaxed))) {
+            // A fast game thread queues the next frame before the renderer
+            // gets here. A retrace still shows its own frame then, unless
+            // the renderer is catching up or its previous swap returned late.
+            const bool settled = native_tick && display_now >= catch_up_until &&
+                display_now - last_swap >= std::chrono::nanoseconds(field_ns.load(std::memory_order_relaxed) / 2);
             std::lock_guard lock(qmx);
-            if (q_frames > 0) continue;
+            if (q_frames > (settled ? 1 : 0)) continue;
         }
-        const bool wants_present = (can_generate ? due : native_tick) || (moving && due && remaining <= 0);
+        const bool wants_present = (can_generate ? due : native_tick || scanout_changed) || (moving && due && remaining <= 0);
         if ((wants_present && (!fixed_rate || due)) || dump_due) {
             auto tp = Clock::now();
             const auto swaps_before = cnt.presents;

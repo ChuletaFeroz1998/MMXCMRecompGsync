@@ -18,6 +18,7 @@ struct GraphicsSettings {
     int paper_white = 200; // cd/m²
     int peak_nits = 0;     // 0 reads the display's peak
     int new_game_difficulty = 0;
+    bool sixty_hz = false; // the game's own 60 Hz video mode, entered as it starts
     bool operator==(const GraphicsSettings&) const = default;
 };
 
@@ -73,6 +74,7 @@ inline GraphicsSettings read_graphics_settings(std::istream& input) {
             if (key == "new_game_difficulty" && value >= 0 && value <= 2) s.new_game_difficulty = value;
             if (key == "paper_white" && value >= 80 && value <= 400) s.paper_white = value;
             if (key == "peak_nits" && (value == 0 || (value >= 400 && value <= 10000))) s.peak_nits = value;
+            if (key == "sixty_hz" && (value == 0 || value == 1)) s.sixty_hz = value != 0;
         }
     }
     return s;
@@ -82,7 +84,7 @@ inline std::string graphics_settings_text(const GraphicsSettings& s) {
     std::string text = "MMXCM-graphics-v1\n" + std::to_string(s.height) + " " +
                        std::to_string(s.samples) + " " + std::to_string(s.rate) + "\n";
     if (s.widescreen || s.vsync || s.show_fps || s.anisotropy > 1 || s.supersampling || s.linear_downsample || s.show_frame_times ||
-        s.hdr || s.paper_white != 200 || s.peak_nits || s.new_game_difficulty)
+        s.hdr || s.paper_white != 200 || s.peak_nits || s.new_game_difficulty || s.sixty_hz)
         text += std::to_string(s.widescreen) + " " + std::to_string(s.vsync) + " " + std::to_string(s.show_fps) + "\n";
     if (s.anisotropy > 1) text += "anisotropy " + std::to_string(s.anisotropy) + "\n";
     if (s.supersampling) text += "supersampling " + std::to_string(s.supersampling) + "\n";
@@ -92,5 +94,6 @@ inline std::string graphics_settings_text(const GraphicsSettings& s) {
     if (s.paper_white != 200) text += "paper_white " + std::to_string(s.paper_white) + "\n";
     if (s.peak_nits) text += "peak_nits " + std::to_string(s.peak_nits) + "\n";
     if (s.new_game_difficulty) text += "new_game_difficulty " + std::to_string(s.new_game_difficulty) + "\n";
+    if (s.sixty_hz) text += "sixty_hz 1\n";
     return text;
 }
